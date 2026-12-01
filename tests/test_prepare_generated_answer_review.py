@@ -8,6 +8,11 @@ from eval.score_generated_answer_review import score
 
 
 class PrepareGeneratedAnswerReviewTests(unittest.TestCase):
+    @unittest.skipUnless(all(Path("eval", name).is_file() for name in (
+        "pg_hybrid_source_group_v4_first_2026_10_30.json",
+        "generated_answers_source_group_v4_first_2026_10_30.json",
+        "generated_answer_review_source_group_v4_2026_10_30.json",
+    )), "requires unpublished evaluation reports")
     def test_packet_contains_only_role_authorized_sources_and_stays_scoreable(self):
         retrieval = Path("eval/pg_hybrid_source_group_v4_first_2026_10_30.json")
         report = json.loads(Path("eval/generated_answers_source_group_v4_first_2026_10_30.json")

@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from eval.evaluate_answer_support import load_inputs
+from eval.evaluate_answer_support import REPORT, load_inputs
 from eval.evaluate_generated_answers import evaluate, review_cards
 
 
@@ -43,6 +43,7 @@ class GeneratedAnswerEvaluationTests(unittest.TestCase):
             self.assertIn("output already exists", result.stderr)
             self.assertEqual(existing.read_text(encoding="utf-8"), "first run")
 
+    @unittest.skipUnless(REPORT.is_file(), "requires unpublished evaluation report")
     def test_offline_and_fake_model_paths(self):
         report, _, cases, documents = load_inputs()
         selected = {"repair_cap", "repair_monthly_cap", "rollout_denied"}

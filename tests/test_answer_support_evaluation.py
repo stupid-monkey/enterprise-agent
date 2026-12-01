@@ -25,6 +25,7 @@ class FakeModel:
 
 
 class AnswerSupportEvaluationTests(unittest.TestCase):
+    @unittest.skipUnless(REPORT.is_file(), "requires unpublished evaluation report")
     def test_fixture_matches_frozen_report_and_offline_path(self):
         report, claims, cases, documents = load_inputs()
         self.assertEqual((len(claims), len(cases)), (21, 21))
@@ -61,6 +62,7 @@ class AnswerSupportEvaluationTests(unittest.TestCase):
             result = model.complete("问题", "答案", "引句")
         self.assertEqual(result["verdict"], "contradicted")
 
+    @unittest.skipUnless(REPORT.is_file(), "requires unpublished evaluation report")
     def test_tampered_source_or_hash_is_rejected(self):
         report = json.loads(REPORT.read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as folder:
@@ -75,6 +77,8 @@ class AnswerSupportEvaluationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "QUOTE_PROVENANCE_INVALID"):
                 load_inputs(path)
 
+    @unittest.skipUnless(Path("eval/pg_hybrid_source_group_v4_first_2026_10_30.json").is_file(),
+                         "requires unpublished retrieval report")
     def test_new_source_group_uses_retrieval_inputs_without_handwritten_claims(self):
         path = Path("eval/pg_hybrid_source_group_v4_first_2026_10_30.json")
         report, cases, documents = load_retrieval_inputs(path)

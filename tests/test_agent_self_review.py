@@ -9,6 +9,11 @@ from eval.score_agent_self_review import score
 class AgentSelfReviewTests(unittest.TestCase):
     def setUp(self):
         root = Path("eval")
+        if not all((root / name).is_file() for name in (
+            "generated_answers_source_group_v5_first_2026_10_31.json",
+            "agent_self_review_source_group_v5_2026_10_31.json",
+        )):
+            self.skipTest("requires unpublished evaluation reports")
         self.report = json.loads((root / "generated_answers_source_group_v5_first_2026_10_31.json")
                                  .read_text(encoding="utf-8"))
         self.review = json.loads((root / "agent_self_review_source_group_v5_2026_10_31.json")
