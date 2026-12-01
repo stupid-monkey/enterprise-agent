@@ -1,4 +1,4 @@
-"""Evaluation-only PostgreSQL hybrid search with SQL-side authorization."""
+"""Dedicated PostgreSQL hybrid search with SQL-side authorization."""
 
 from collections.abc import Sequence
 
@@ -116,13 +116,21 @@ class PgHybridSearch:
         return True
 
     def search(self, subject: Subject, question: str, embedding: Sequence[float],
-               *, area: str | None = None, limit: int = 3) -> list[dict]:
+               *, area: str | None = None, limit: int = 3,
+               document_ids: Sequence[str] | None = None) -> list[dict]:
         if self._bound_source is None:
             raise RuntimeError("Shadow index source is not bound")
+        current = self.connection.execute("""SELECT source_id, model_revision
+            FROM retrieval_index_meta WHERE singleton = true""").fetchone()
+        if current is None or (current["source_id"], current["model_revision"]) != self._bound_source:
+            raise RuntimeError("Shadow index source changed; rebind before searching")
         if not subject.active or not subject.user_id or not subject.org_id or limit < 1:
             return []
         if len(embedding) != 512:
             raise ValueError("Expected a 512-dimensional embedding")
+        if document_ids is not None and (not document_ids or len(document_ids) > 10
+                                        or any(not isinstance(value, str) or not value for value in document_ids)):
+            raise ValueError("Invalid document scope")
         vector = "[" + ",".join(str(float(value)) for value in embedding) + "]"
         # Both ranking branches start from the same authorized candidate set.
         query = """WITH authorized AS MATERIALIZED (
@@ -137,6 +145,7 @@ class PgHybridSearch:
                    OR (d.visibility = 'department' AND d.department_ids && %(departments)s)
                    OR (d.visibility = 'allowlist' AND %(user_id)s = ANY(d.allowed_user_ids)))
               AND (%(area)s::text IS NULL OR d.area = %(area)s::text)
+              AND (%(document_ids)s::text[] IS NULL OR d.document_id = ANY(%(document_ids)s::text[]))
         ), scored AS (
             SELECT *, GREATEST(similarity(title || ' ' || body, %(question)s),
                    ts_rank_cd(to_tsvector('simple', title || ' ' || body),
@@ -147,13 +156,22 @@ class PgHybridSearch:
             SELECT *, row_number() OVER (ORDER BY vector_distance, segment_id) AS vector_rank,
                    row_number() OVER (ORDER BY lexical_score DESC, segment_id) AS lexical_rank
             FROM scored
+        ), scoped_ranked AS (
+            SELECT *, row_number() OVER (PARTITION BY document_id ORDER BY
+                1.0 / (60 + vector_rank) +
+                CASE WHEN lexical_score > 0 THEN 1.0 / (60 + lexical_rank) ELSE 0 END DESC,
+                vector_distance, segment_id) AS document_rank
+            FROM ranked
         )
         SELECT segment_id, document_id, version, title, location, body, lexical_score,
                vector_distance, 1.0 / (60 + vector_rank) +
                CASE WHEN lexical_score > 0 THEN 1.0 / (60 + lexical_rank) ELSE 0 END AS score
-        FROM ranked ORDER BY score DESC, vector_distance, document_id LIMIT %(limit)s"""
+        FROM scoped_ranked
+        WHERE %(document_ids)s::text[] IS NULL OR document_rank <= 5
+        ORDER BY score DESC, vector_distance, document_id LIMIT %(limit)s"""
         params = {"org_id": subject.org_id, "user_id": subject.user_id,
                   "clearance": int(subject.clearance), "role": subject.role.value,
                   "departments": sorted(subject.department_ids), "area": area,
-                  "embedding": vector, "question": question, "limit": min(limit, 50)}
+                  "embedding": vector, "question": question, "limit": min(limit, 50),
+                  "document_ids": list(document_ids) if document_ids is not None else None}
         return list(self.connection.execute(query, params).fetchall())

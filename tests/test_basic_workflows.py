@@ -325,7 +325,7 @@ class BasicWorkflowTests(unittest.TestCase):
                 self.assertEqual(slide.shapes.title.text, "审批流程")
                 self.assertEqual(slide.placeholders[1].text, created.json()["section_drafts"][0]["text"])
                 texts = [shape.text for shape in slide.shapes if shape.has_text_frame]
-                self.assertTrue(any("差旅说明 · 部门例会" in text for text in texts))
+                self.assertFalse(any("差旅说明 · 部门例会" in text for text in texts))
                 self.assertFalse(any("差旅报销管理制度 v2.1" in text for text in texts))
                 self.assertIn("星图科技", texts)
                 brand = next(shape for shape in slide.shapes if shape.has_text_frame and shape.text == "星图科技")

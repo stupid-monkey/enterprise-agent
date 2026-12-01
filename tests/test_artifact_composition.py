@@ -2,9 +2,11 @@
 
 import unittest
 import time
+import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -75,8 +77,9 @@ class ArtifactCompositionTests(unittest.TestCase):
                 "admin-001", "demo-org", frozenset({"it"}), Classification.RESTRICTED,
                 role=UserRole.SYSTEM_ADMIN)),
         ]
-        self.client = TestClient(create_app(LocalAuth(accounts), self.documents,
-                                            artifacts=self.artifacts, collaboration_model=self.model))
+        with patch.dict(os.environ, {"ENABLE_AGENTIC_RESEARCH": "false"}):
+            self.client = TestClient(create_app(LocalAuth(accounts), self.documents,
+                                                artifacts=self.artifacts, collaboration_model=self.model))
         self.employee = self._login("employee")
         self.colleague = self._login("colleague")
         self.manager = self._login("manager")

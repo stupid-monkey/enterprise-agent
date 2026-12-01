@@ -64,6 +64,30 @@ class PostgresMemoryService:
         return list_memories_with_source_barrier(
             subject, self._repository(), self.conversations)
 
+    def list_superseded_for(self, subject: Subject) -> list[dict]:
+        facts = self._repository().list_superseded_for(subject)
+        sources = {source for fact in facts if fact["origin"] == "auto"
+                   for source in fact.get("source_conversation_ids",
+                                          [fact.get("source_conversation_id")]) if source}
+        live = self.conversations.owned_source_ids(subject, sources)
+        visible = []
+        for fact in facts:
+            if fact["origin"] != "auto":
+                visible.append(fact)
+                continue
+            current = [source for source in fact.get("source_conversation_ids",
+                       [fact.get("source_conversation_id")]) if source in live]
+            if current:
+                visible.append({**fact, "source_conversation_id": current[-1],
+                                "source_conversation_ids": current})
+        return visible
+
+    def list_episodes_for(self, subject: Subject) -> list[dict]:
+        episodes = self._repository().list_episodes_for(subject)
+        live = self.conversations.owned_source_ids(
+            subject, {item["source_conversation_id"] for item in episodes})
+        return [item for item in episodes if item["source_conversation_id"] in live]
+
     def list_suggestions(self, subject: Subject) -> list[dict]:
         suggestions = self._repository().list_suggestions(subject)
         sources = {item["source_conversation_id"] for item in suggestions}

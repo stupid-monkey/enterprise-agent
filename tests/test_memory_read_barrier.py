@@ -32,7 +32,8 @@ class MemoryReadBarrierTests(unittest.TestCase):
     def test_deleted_or_foreign_source_is_hidden_before_relay(self):
         self.assertEqual(list_memories_with_source_barrier(ALICE, self.memories,
                                                             self.conversations),
-                         [self.manual, self.auto])
+                         [self.manual, {**self.auto,
+                                        "source_conversation_ids": [self.source]}])
         self.assertEqual(list_memories_with_source_barrier(BOB, self.memories,
                                                             self.conversations), [self.manual])
         self.assertTrue(self.conversations.delete(ALICE, self.source))

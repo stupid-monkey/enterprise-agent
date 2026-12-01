@@ -410,9 +410,21 @@ class ConversationRepository:
                                    (conversation_id, subject.org_id, subject.user_id)).fetchone()
             if row is None:
                 return None
-            turns = self._db.execute("SELECT question, mode, answer_json FROM conversation_turns WHERE conversation_id = ? ORDER BY id LIMIT 100",
+            turns = self._db.execute("SELECT question, mode, answer_json FROM conversation_turns WHERE conversation_id = ? ORDER BY id DESC LIMIT 100",
                                      (conversation_id,)).fetchall()
+            turns = list(reversed(turns))
         return render_conversation(row, turns, subject, documents, artifacts)
+
+    def general_context(self, subject: Subject, conversation_id: str) -> list[dict]:
+        """Read only this owner's ordinary turns for bounded prompt compaction."""
+        with self._lock:
+            rows = self._db.execute("""SELECT t.question, t.answer_json FROM conversation_turns t
+                JOIN conversations c ON c.id = t.conversation_id
+                WHERE c.id = ? AND c.org_id = ? AND c.owner_id = ? AND t.mode = 'general'
+                ORDER BY t.id DESC LIMIT 1000""",
+                (conversation_id, subject.org_id, subject.user_id)).fetchall()
+        return [{"question": row["question"], "mode": "general",
+                 "answer": json.loads(row["answer_json"])} for row in reversed(rows)]
 
     def close(self) -> None:
         self._db.close()
@@ -428,7 +440,10 @@ def render_conversation(row, turns, subject: Subject, documents: DocumentReposit
             proposal = (artifacts.get_edit_proposal(subject, answer.get("proposal_id", ""), documents)
                         if artifacts is not None else None)
             answer = ({"status": "edit_proposed", "paragraphs": ["请核对修改内容后确认。"],
-                       "citations": [], "edit": proposal} if proposal is not None and proposal["status"] != "stale" else
+                       "citations": [], "edit": proposal,
+                       "target_document_id": answer.get("target_document_id"),
+                       "target_artifact_id": answer.get("target_artifact_id")}
+                      if proposal is not None and proposal["status"] != "stale" else
                       {"status": "source_unavailable", "paragraphs": ["文件权限或来源版本已变化，修改提案不可查看。"],
                        "citations": [], "edit": None})
             result.append({"question": turn["question"], "mode": turn["mode"], "answer": answer})
@@ -440,10 +455,26 @@ def render_conversation(row, turns, subject: Subject, documents: DocumentReposit
         target_document_id = answer.get("target_document_id")
         target_document = (documents.get_visible(subject, target_document_id)
                            if target_document_id else None)
+        target_documents = answer.get("target_documents") or []
+        created_id = answer.get("created_artifact_id")
+        created = (artifacts.get(subject, created_id, documents)
+                   if created_id and artifacts is not None else None)
+        if created_id and (created is None or created["source_status"] != "current"
+                           or created["kind"] != "pptx"):
+            answer.pop("created_artifact_id", None)
+            answer.pop("created_artifact_token", None)
+            answer.pop("created_artifact_title", None)
+            answer["paragraphs"] = ["PPT 草稿或来源资料已不可用，请重新选择资料生成。"]
+        elif created is not None:
+            # A draft can change after creation; the card always opens its current version.
+            answer["created_artifact_token"] = created["draft_token"]
+            answer["created_artifact_title"] = created["title"]
         if (target_artifact_id and (target_artifact is None or target_artifact["source_status"] != "current"
                 or target_artifact["draft_token"] != answer.get("target_artifact_token"))
                 or (target_document_id and (target_document is None
                     or target_document.version != answer.get("target_document_version")))
+                or any((source := documents.get_visible(subject, item.get("id", ""))) is None
+                       or source.version != item.get("version") for item in target_documents)
                 or any((source := documents.get_visible(subject, item["document_id"])) is None
                or source.version != item["version"] for item in citations)):
             answer = {"status": "source_unavailable", "paragraphs": ["来源资料权限或版本已变化，历史回答不可查看。"], "citations": []}

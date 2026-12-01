@@ -51,9 +51,20 @@ def verify_snapshot(snapshot_path: Path, expected_sha256: str, dsn: str,
             target = {
                 "facts": [dict(row) for row in connection.execute("""SELECT
                     org_id, owner_id, kind, value, origin, source_conversation_id,
+                    source_conversation_ids,
                     created_at, updated_at, expires_at FROM memory_fact
                     WHERE expires_at IS NULL OR expires_at > %s
                     ORDER BY org_id, owner_id, kind""", (as_of,))],
+                "scoped_facts": [dict(row) for row in connection.execute("""SELECT
+                    id, org_id, owner_id, kind, scope_key, value, evidence_status,
+                    origin, source_conversation_id, source_conversation_ids,
+                    created_at, updated_at, expires_at
+                    FROM memory_scoped_fact WHERE expires_at IS NULL OR expires_at > %s
+                    ORDER BY org_id, owner_id, id""", (as_of,))],
+                "episodes": [dict(row) for row in connection.execute("""SELECT
+                    id, org_id, owner_id, scope_key, value, source_conversation_id,
+                    created_at, updated_at, expires_at FROM memory_episode
+                    WHERE expires_at > %s ORDER BY org_id, owner_id, id""", (as_of,))],
                 "settings": [dict(row) for row in connection.execute("""SELECT
                     org_id, owner_id, auto_suggest FROM memory_setting
                     ORDER BY org_id, owner_id""")],
@@ -69,7 +80,7 @@ def verify_snapshot(snapshot_path: Path, expected_sha256: str, dsn: str,
                 target["sources"] = [dict(row) for row in connection.execute("""SELECT
                     org_id, owner_id, id FROM memory_source WHERE state = 'active'
                     ORDER BY org_id, owner_id, id""")]
-        for row in target["facts"]:
+        for row in target["facts"] + target["scoped_facts"] + target["episodes"]:
             for field in ("created_at", "updated_at", "expires_at"):
                 if row[field] is not None:
                     row[field] = row[field].isoformat(timespec="microseconds")
@@ -78,7 +89,7 @@ def verify_snapshot(snapshot_path: Path, expected_sha256: str, dsn: str,
         for row in target["suggestions"]:
             row["created_at"] = row["created_at"].isoformat(timespec="microseconds")
         expected = {key: snapshot[key] for key in
-                    ("facts", "settings", "suppressions", "suggestions")}
+                    ("facts", "scoped_facts", "episodes", "settings", "suppressions", "suggestions")}
         if conversations is not None:
             expected["sources"] = conversations["sources"]
         checks = {key: {"source_count": len(rows), "target_count": len(target[key]),

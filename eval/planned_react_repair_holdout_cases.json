@@ -1,0 +1,53 @@
+[
+  {
+    "name": "maple_change_release",
+    "role": "manager",
+    "question": "制定生产变更的上线审批与失败回退两阶段执行说明，结合研发和运维规定",
+    "outline": ["上线前审批与核验", "上线失败后的回退与复盘"],
+    "documents": [
+      {"key": "engineering", "title": "枫桥研发变更制度", "text": "枫桥研发说明：需求卡片由产品经理编号。\n\n枫桥研发说明：代码仓库按项目归档。\n\n枫桥研发说明：发布日历每周更新。\n\n枫桥生产变更上线前，研发负责人须提供测试通过记录和回滚脚本，并由技术负责人签字批准。\n\n枫桥生产变更回退后，研发负责人须在两个工作日内提交根因分析和防再发措施。"},
+      {"key": "operations", "title": "枫桥生产运维发布规范", "text": "枫桥运维说明：值班电话录入通讯录。\n\n枫桥运维说明：服务器标签每季度核对。\n\n枫桥运维说明：监控图表保留历史曲线。\n\n枫桥上线窗口开始前，运维值班员须核对变更单、备份状态和技术负责人批准记录。\n\n枫桥上线后如核心指标连续五分钟超出阈值，运维值班员须立即执行回退并通知业务负责人。"}
+    ],
+    "source_keys": ["engineering", "operations"],
+    "required_facts": [
+      {"section_index": 0, "source_key": "engineering", "phrase": "测试通过记录和回滚脚本"},
+      {"section_index": 0, "source_key": "operations", "phrase": "核对变更单、备份状态"},
+      {"section_index": 1, "source_key": "engineering", "phrase": "两个工作日内提交根因分析", "accepted_draft_phrases": ["2个工作日内提交根因分析"]},
+      {"section_index": 1, "source_key": "operations", "phrase": "连续五分钟超出阈值", "accepted_draft_phrases": ["连续5分钟超出阈值"]}
+    ]
+  },
+  {
+    "name": "amber_supplier_payment",
+    "role": "manager",
+    "question": "梳理供应商准入与异常付款处理两阶段流程，明确采购和财务控制点",
+    "outline": ["供应商准入及合同审批", "异常付款冻结与核销"],
+    "documents": [
+      {"key": "procurement", "title": "琥珀供应商采购管理规定", "text": "琥珀采购说明：采购目录按品类维护。\n\n琥珀采购说明：报价模板由采购部提供。\n\n琥珀采购说明：会议纪要保存在共享盘。\n\n琥珀新供应商准入前，采购经理须完成资质核验、关联关系声明和两家同类报价比对，再提交法务审查合同。\n\n琥珀供应商银行账户变更申请到达后，采购专员须通过原备案电话回拨确认；确认前不得更新主数据。"},
+      {"key": "finance", "title": "琥珀应付账款控制办法", "text": "琥珀财务说明：凭证号按月连续编号。\n\n琥珀财务说明：费用报表每周汇总。\n\n琥珀财务说明：结账日由会计主管通知。\n\n琥珀首次付款前，财务复核员须比对已批准合同、验收记录和供应商备案账户，三项一致后才能放款。\n\n琥珀发现付款账户与备案账户不符时，出纳须立即暂停付款，财务经理核实原因并留下书面核销记录。"}
+    ],
+    "source_keys": ["procurement", "finance"],
+    "required_facts": [
+      {"section_index": 0, "source_key": "procurement", "phrase": "关联关系声明和两家同类报价比对"},
+      {"section_index": 0, "source_key": "finance", "phrase": "已批准合同、验收记录和供应商备案账户"},
+      {"section_index": 1, "source_key": "procurement", "phrase": "原备案电话回拨确认"},
+      {"section_index": 1, "source_key": "finance", "phrase": "立即暂停付款"}
+    ]
+  },
+  {
+    "name": "spruce_data_export",
+    "role": "manager",
+    "question": "形成客户数据导出申请与外发后异常处置的两章节规范，结合业务和安全要求",
+    "outline": ["客户数据导出申请与脱敏", "异常外发后的处置与通知"],
+    "documents": [
+      {"key": "business", "title": "云杉客户资料使用制度", "text": "云杉业务说明：客户编号由 CRM 分配。\n\n云杉业务说明：月度报告采用统一字体。\n\n云杉业务说明：销售名单按区域维护。\n\n云杉客户数据导出申请须写明用途、字段范围和接收人，经业务负责人批准后只导出完成任务所需的最少字段。\n\n云杉发现客户数据误发给外部联系人后，业务负责人须在一小时内联系收件人删除副本并保存沟通记录。"},
+      {"key": "security", "title": "云杉数据外发安全细则", "text": "云杉安全说明：终端杀毒软件每日更新。\n\n云杉安全说明：登录日志保留在平台。\n\n云杉安全说明：VPN 客户端由 IT 安装。\n\n云杉含个人信息的数据外发前，安全专员须检查脱敏结果，并通过受控传输渠道发送，不得使用个人邮箱。\n\n云杉确认客户数据异常外发时，安全值班员须立即撤销分享链接，并在四小时内通知数据保护负责人评估影响。"}
+    ],
+    "source_keys": ["business", "security"],
+    "required_facts": [
+      {"section_index": 0, "source_key": "business", "phrase": "只导出完成任务所需的最少字段"},
+      {"section_index": 0, "source_key": "security", "phrase": "不得使用个人邮箱"},
+      {"section_index": 1, "source_key": "business", "phrase": "一小时内联系收件人删除副本", "accepted_draft_phrases": ["1小时内联系收件人删除副本"]},
+      {"section_index": 1, "source_key": "security", "phrase": "四小时内通知数据保护负责人", "accepted_draft_phrases": ["4小时内通知数据保护负责人"]}
+    ]
+  }
+]

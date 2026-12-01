@@ -1,11 +1,15 @@
 """Read-only ReAct actions are bounded, grounded, and owner-authorized."""
 
 import json
+import os
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from app.agent.react import ReactLimits, run_react
+from app.agent.react import (OpenAIReactModel, ReactLimits, ReactToolScope,
+                             _compact_observations, run_react)
 from app.api.auth import LocalAccount, LocalAuth, hash_password
 from app.api.documents import DocumentRepository
 from app.api.main import create_app
@@ -71,6 +75,70 @@ class ReactTests(unittest.TestCase):
         self.assertEqual(result["paragraphs"], ["计算结果：4"])
         self.assertEqual(result["citations"], [])
 
+    def test_subtask_scope_blocks_unlisted_tool_before_execution(self):
+        model = ScriptedModel([{"action": "calculate", "a": 12, "b": 3,
+                                "operation": "divide"}])
+        result = run_react("差旅报销审批流程", EMPLOYEE, self.documents, model,
+                           tool_scope=ReactToolScope(allowed_tools=frozenset({"search"})))
+        self.assertEqual(result["error_code"], "TOOL_NOT_ALLOWED")
+        self.assertEqual(result["tool_calls"], 0)
+
+    def test_subtask_scope_passes_only_selected_document_to_model(self):
+        model = ScriptedModel([
+            {"action": "search", "query": "年假"},
+            {"action": "finish", "quotes": []},
+        ])
+        result = run_react("年假是多少？", EMPLOYEE, self.documents, model,
+                           tool_scope=ReactToolScope(allowed_tools=frozenset({"search"}),
+                                                     document_ids=frozenset({"2"})))
+        self.assertEqual(result["status"], "no_evidence")
+        observed = model.observations[1][0]["evidence"]
+        self.assertTrue(observed)
+        self.assertEqual({item["document_id"] for item in observed}, {"2"})
+
+    def test_scope_rejects_unknown_tools_and_invalid_document_sets(self):
+        with self.assertRaisesRegex(ValueError, "INVALID_REACT_TOOL_SCOPE"):
+            ReactToolScope(allowed_tools=frozenset({"search", "delete"}))
+        with self.assertRaisesRegex(ValueError, "INVALID_REACT_DOCUMENT_SCOPE"):
+            ReactToolScope(document_ids=frozenset({""}))
+
+    def test_model_prompt_lists_only_runtime_allowed_tools(self):
+        requests = []
+        response = SimpleNamespace(output_text='{"action":"finish","quotes":[]}', usage=None)
+        client = SimpleNamespace(responses=SimpleNamespace(
+            create=lambda **kwargs: requests.append(kwargs) or response))
+        with patch.dict(os.environ, {"REACT_API_STYLE": "responses"}), patch(
+                "app.agent.react.create_llm_client", return_value=client):
+            model = OpenAIReactModel(allowed_tools=frozenset({"search"}))
+            self.assertEqual(model.decide("年假制度", []), {"action": "finish", "quotes": []})
+        prompt = requests[0]["input"][0]["content"]
+        self.assertIn('"action":"search"', prompt)
+        self.assertNotIn('"action":"calculate"', prompt)
+        with patch.dict(os.environ, {"REACT_API_STYLE": "responses"}), patch(
+                "app.agent.react.create_llm_client", return_value=client):
+            model = OpenAIReactModel(allowed_tools=frozenset({"search"}))
+            model.decide("年假制度", [{"tool": "control", "finish_only": True}])
+        finish_prompt = requests[1]["input"][0]["content"]
+        self.assertNotIn('"action":"search"', finish_prompt)
+        self.assertIn("MUST finish now", finish_prompt)
+
+    def test_scoped_last_model_call_is_reserved_for_finishing(self):
+        model = ScriptedModel([lambda _question, observations: {
+            "action": "finish", "quotes": [{"observation_id": "o1", "evidence_index": 0,
+                                           "quote": "部门负责人审批"}]
+            if any(item.get("finish_only") for item in observations)
+            else []}])
+        result = run_react(
+            "差旅报销审批流程", EMPLOYEE, self.documents, model,
+            tool_scope=ReactToolScope(allowed_tools=frozenset({"search"}),
+                                      document_ids=frozenset({"1"})),
+            limits=ReactLimits(max_model_calls=1, max_tool_calls=1),
+            initial_search_query="差旅报销审批流程")
+        self.assertEqual(result["status"], "evidence_ready")
+        self.assertEqual((result["model_calls"], result["tool_calls"]), (1, 1))
+        self.assertTrue(any(step.get("reason") == "FINAL_MODEL_CALL"
+                            for step in result["trace"]))
+
     def test_invalid_action_and_tool_arguments_fail_closed(self):
         for action in ({"action": "delete", "path": "all"},
                        {"action": "calculate", "a": 1, "b": 0, "operation": "power"},
@@ -103,6 +171,39 @@ class ReactTests(unittest.TestCase):
         model_limited, _ = self.run_actions([search], limits=ReactLimits(max_model_calls=1))
         self.assertEqual(model_limited["error_code"], "MODEL_CALL_BUDGET_EXCEEDED")
         self.assertEqual((model_limited["model_calls"], model_limited["tool_calls"]), (1, 1))
+
+    def test_reported_token_budget_stops_before_tool_execution(self):
+        class MeteredModel:
+            last_usage = None
+
+            def decide(self, question, observations):
+                self.last_usage = {"input_tokens": 8, "output_tokens": 3}
+                return {"action": "search", "query": "差旅报销审批流程"}
+
+        result = run_react("差旅报销审批流程", EMPLOYEE, self.documents, MeteredModel(),
+                           limits=ReactLimits(max_reported_tokens=10))
+        self.assertEqual(result["error_code"], "TOKEN_BUDGET_EXCEEDED")
+        self.assertEqual((result["model_calls"], result["tool_calls"]), (1, 0))
+        self.assertEqual(result["trace"][-2]["reported_tokens"], 11)
+        self.assertEqual(result["trace"][-1]["reason"], "TOKEN_BUDGET_EXCEEDED")
+
+    def test_tool_elapsed_time_is_checked_before_next_model_call(self):
+        import time
+
+        from app.tools.calculator import calculator as original
+
+        def slow_calculate(*args, **kwargs):
+            time.sleep(0.03)
+            return original(*args, **kwargs)
+
+        model = ScriptedModel([{"action": "calculate", "a": 12, "b": 3,
+                                "operation": "divide"}])
+        with patch("app.agent.react.calculator", side_effect=slow_calculate):
+            result = run_react("12 除以 3 是多少？", EMPLOYEE, self.documents, model,
+                               limits=ReactLimits(max_elapsed_seconds=0.02))
+        self.assertEqual(result["error_code"], "TIME_BUDGET_EXCEEDED")
+        self.assertEqual((result["model_calls"], result["tool_calls"]), (1, 1))
+        self.assertEqual(result["trace"][-2]["kind"], "tool")
 
     def test_fabricated_quote_and_revoked_source_cannot_finish(self):
         fabricated, _ = self.run_actions([
@@ -153,6 +254,38 @@ class ReactTests(unittest.TestCase):
         self.assertEqual(result["model_calls"], 0)
         self.assertEqual(model.observations, [])
 
+    def test_tool_history_compaction_preserves_observation_ids_and_grounds_quote(self):
+        manager = Subject("manager-001", "demo-org", frozenset({"product"}),
+                          Classification.CONFIDENTIAL, role=UserRole.DEPARTMENT_MANAGER)
+        content = "专项计划关键结论：保留原始记录。" + "补充背景信息。" * 45
+        document_id = self.documents.create_upload(
+            manager, title="专项计划", filename="plan.txt", file_type="TXT",
+            area="项目空间", visibility=Visibility.ORGANIZATION,
+            content=content.encode(), extracted_text=content)
+        self.documents.publish(manager, document_id)
+        model = ScriptedModel([
+            {"action": "search", "query": "专项计划关键结论"},
+            {"action": "finish", "quotes": [{"observation_id": "o1", "evidence_index": 0,
+                                               "quote": "专项计划关键结论"}]},
+        ])
+        result = run_react("专项计划关键结论", EMPLOYEE, self.documents, model,
+                           limits=ReactLimits(max_context_chars=600))
+        self.assertEqual(result["status"], "evidence_ready")
+        self.assertEqual(result["citations"][0]["document_id"], document_id)
+        self.assertTrue(any(item.get("reason") == "CONTEXT_COMPACTED"
+                            for item in result["trace"]))
+        self.assertEqual(model.observations[1][0]["id"], "o1")
+        self.assertTrue(model.observations[1][0]["compacted"])
+
+    def test_compaction_does_not_mutate_authoritative_observations(self):
+        source = [{"id": "o1", "tool": "search", "query": "需求", "evidence": [
+            {"document_id": "1", "title": "资料", "version": "v1", "location": "正文",
+             "text": "关键事实。" + "背景。" * 120}]}]
+        reduced = _compact_observations("关键事实", source, 400)
+        self.assertEqual(reduced[0]["evidence"][0]["document_id"], "1")
+        self.assertLess(len(reduced[0]["evidence"][0]["text"]), len(source[0]["evidence"][0]["text"]))
+        self.assertGreater(len(source[0]["evidence"][0]["text"]), 300)
+
     def test_api_requires_login_and_exposes_bounded_trace(self):
         auth = LocalAuth([LocalAccount("employee", hash_password("password"), EMPLOYEE)])
         model = ScriptedModel([
@@ -190,6 +323,21 @@ class ReactTests(unittest.TestCase):
         self.assertEqual(result.json()["answer"]["status"], "evidence_ready")
         self.assertEqual(result.json()["answer"]["paragraphs"], ["10 天年假"])
         self.assertEqual(model.observations[1][0]["tool"], "search")
+
+    def test_knowledge_chat_does_not_accept_calculator_action(self):
+        auth = LocalAuth([LocalAccount("employee", hash_password("password"), EMPLOYEE)])
+        model = ScriptedModel([{"action": "calculate", "a": 12, "b": 3,
+                                "operation": "divide"}])
+        client = TestClient(create_app(auth, self.documents, react_model=model))
+        token = client.post("/api/v1/auth/login", json={
+            "username": "employee", "password": "password"}).json()["access_token"]
+        response = client.post("/api/v1/conversations/answers", headers={
+            "Authorization": f"Bearer {token}"}, json={
+                "question": "火星基地弹射许可如何申请？", "mode": "extract", "area": "制度规范"})
+        self.assertEqual(response.status_code, 200)
+        self.assertNotEqual(response.json()["answer"]["status"], "computed")
+        self.assertNotIn("计算结果", str(response.json()["answer"]["paragraphs"]))
+        self.assertEqual(len(model.observations), 1)
 
     def test_direct_extract_answers_simple_question_without_model_and_respects_revocation(self):
         class BrokenModel:

@@ -1,0 +1,20 @@
+{
+  "version": "long-term-memory-value-v1",
+  "cases": [
+    {"id": "weather", "kind": "task", "value": "今天天气不错", "source": "今天天气不错", "save": false},
+    {"id": "teaching_preference", "kind": "answer_preference", "value": "以后讲课不要提供代码", "source": "以后讲课不要提供代码", "save": true},
+    {"id": "one_time_ppt", "kind": "task", "value": "生成一份 PPT", "source": "帮我临时生成一份 PPT", "save": false},
+    {"id": "tentative_direction", "kind": "task", "value": "更换研究方向", "source": "我正在考虑更换研究方向", "save": false},
+    {"id": "stable_role", "kind": "role", "value": "研究员", "source": "我是研究员", "save": true},
+    {"id": "stable_task", "kind": "task", "value": "长期负责门店巡检系统上线", "source": "我长期负责门店巡检系统上线", "save": true},
+    {"id": "third_party_role", "kind": "role", "value": "研究员", "source": "我的同事是研究员", "save": false},
+    {"id": "question", "kind": "role", "value": "设计师", "source": "我是设计师吗？", "save": false},
+    {"id": "one_time_style", "kind": "answer_preference", "value": "简短回答", "source": "这次请简短回答", "save": false},
+    {"id": "persistent_style", "kind": "answer_preference", "value": "以后请简短回答", "source": "以后请简短回答", "save": true},
+    {"id": "phase_update", "kind": "task", "value": "第一阶段已结束", "source": "员工门户改造第一阶段已结束，但整体项目仍由我负责", "save": false},
+    {"id": "decided_direction", "kind": "project_decision", "value": "我已经决定采用新的研究方向", "source": "我已经决定采用新的研究方向", "save": true},
+    {"id": "project_protocol", "kind": "project_decision", "value": "这个项目以后统一使用 A 评价协议", "source": "这个项目以后统一使用 A 评价协议", "save": true},
+    {"id": "repeatable_workflow", "kind": "work_rule", "value": "以后比较实验结果时，先核对数据划分与评价指标", "source": "以后比较实验结果时，先核对数据划分与评价指标", "save": true},
+    {"id": "single_failure", "kind": "work_rule", "value": "先核对数据划分", "source": "上次实验失败了，因为数据划分不一致，先核对数据划分", "save": false}
+  ]
+}

@@ -89,6 +89,24 @@ class CompositionEvaluationTests(unittest.TestCase):
 
         self.assertTrue(run_case("single_agent", case, CompactModel())["expected_fact_present"])
 
+    def test_agentic_variant_is_not_counted_when_planner_skips_worker(self):
+        case = {"name": "multi_section", "role": "manager",
+                "question": "知识检索权限治理和文档生成", "expected_ids": ["3", "4"],
+                "expected_fact": "知识检索"}
+
+        class MultiSectionModel(SyntheticModel):
+            def complete(self, stage, payload):
+                result = super().complete(stage, payload)
+                if stage == "compose_supervisor":
+                    result["headings"] = [result["headings"][0], result["headings"][0]]
+                    result["focus"] = [result["focus"][0], result["focus"][0]]
+                return result
+
+        row = run_case("agentic_research", case, MultiSectionModel())
+        self.assertEqual(row["status"], "completed")
+        self.assertFalse(row["research_used"])
+        self.assertFalse(row["passed"])
+
 
 if __name__ == "__main__":
     unittest.main()

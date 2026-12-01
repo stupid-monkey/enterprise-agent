@@ -1,0 +1,78 @@
+[
+  {
+    "name": "amber_warranty_claim",
+    "role": "manager",
+    "question": "整理琥珀设备保修申请审批与维修超时升级要求",
+    "documents": [
+      {"key": "claim", "title": "琥珀设备保修申请规范", "text": "琥珀设备说明：设备出厂后由服务台登记序列号。\n\n琥珀系统说明：申请页面填写联系人。\n\n琥珀仓储说明：备件按批次存放。\n\n琥珀设备保修申请须同时附购买凭证和故障照片，由售后主管在两个工作日内确认保修资格；资料不全时不得批准。\n\n琥珀报表说明：服务台每月统计申请数量。"},
+      {"key": "escalation", "title": "琥珀设备维修超时升级办法", "text": "琥珀服务说明：维修人员须记录到场时间。\n\n琥珀工单说明：客户可查看工单编号。\n\n琥珀备件说明：出库时核对规格。\n\n琥珀设备获批保修后若维修超过七十二小时仍未恢复，售后主管须升级给服务总监，并在当天向客户说明预计恢复时间。\n\n琥珀归档说明：完工后保存工单。"}
+    ],
+    "source_keys": ["claim", "escalation"],
+    "required_facts": [
+      {"source_key": "claim", "phrase": "两个工作日内", "accepted_draft_phrases": ["2个工作日内"]},
+      {"source_key": "escalation", "phrase": "七十二小时", "accepted_draft_phrases": ["72小时"]}
+    ]
+  },
+  {
+    "name": "polar_customer_trial",
+    "role": "manager",
+    "question": "整理极光客户试用数据的授权、导出保留和异常访问处置",
+    "documents": [
+      {"key": "consent", "title": "极光客户试用数据授权规则", "text": "极光项目介绍：试用环境用于功能验证。\n\n极光页面说明：客户可查看试用日程。\n\n极光团队说明：销售负责对接。\n\n极光客户试用数据采集前须取得客户书面同意，且只可收集试用功能所必需的字段；撤回同意后停止新增采集。\n\n极光记录说明：产品团队保存会议纪要。"},
+      {"key": "export", "title": "极光客户试用数据导出规范", "text": "极光项目介绍：试用报表按周生成。\n\n极光目录说明：文件名包含项目号。\n\n极光设备说明：仅用公司终端。\n\n极光客户试用数据导出须经客户成功负责人批准，导出副本在试用结束后三天内删除，并记录删除人和时间。\n\n极光检查说明：季度抽查目录。"},
+      {"key": "incident", "title": "极光客户试用数据异常访问处置", "text": "极光项目介绍：监控系统每日汇总日志。\n\n极光排班说明：值班表每周更新。\n\n极光通知说明：内部群用于协作。\n\n极光客户试用数据出现异常访问时，值班人员须在十五分钟内冻结相关令牌并通知安全负责人；核实前不得对外宣称影响范围。\n\n极光复盘说明：关闭事件后归档报告。"}
+    ],
+    "source_keys": ["consent", "export", "incident"],
+    "required_facts": [
+      {"source_key": "consent", "phrase": "书面同意"},
+      {"source_key": "export", "phrase": "三天内", "accepted_draft_phrases": ["3天内"]},
+      {"source_key": "incident", "phrase": "十五分钟内", "accepted_draft_phrases": ["15分钟内"]}
+    ]
+  },
+  {
+    "name": "maple_milestone_governance",
+    "role": "manager",
+    "question": "整理枫桥项目里程碑、预算偏差和交付验收要求",
+    "documents": [
+      {"key": "milestone", "title": "枫桥项目里程碑管理规则", "text": "枫桥项目概况：项目组每周同步进度。\n\n枫桥沟通说明：会议纪要由秘书记录。\n\n枫桥工具说明：任务系统展示负责人。\n\n枫桥项目关键里程碑延期超过五个工作日时，项目经理须提交调整计划并取得业务负责人批准；不得直接改写原基线。\n\n枫桥归档说明：周报统一保存。"},
+      {"key": "budget", "title": "枫桥项目预算偏差处理办法", "text": "枫桥项目概况：财务每月汇总支出。\n\n枫桥单据说明：发票与合同关联。\n\n枫桥报表说明：系统展示累计金额。\n\n枫桥项目预计总成本超过批准预算的百分之八时，项目经理须暂停新增采购，并由财务总监复核修订预算。\n\n枫桥归档说明：修订记录保留。"},
+      {"key": "acceptance", "title": "枫桥项目交付验收规范", "text": "枫桥项目概况：交付材料存入项目空间。\n\n枫桥培训说明：运维团队参加说明会。\n\n枫桥文档说明：配置清单使用统一模板。\n\n枫桥项目交付验收须由业务代表独立完成一轮关键流程测试；发现阻断缺陷时不得仅凭签到表签署验收。\n\n枫桥归档说明：通过后保存签字件。"}
+    ],
+    "source_keys": ["milestone", "budget", "acceptance"],
+    "required_facts": [
+      {"source_key": "milestone", "phrase": "五个工作日", "accepted_draft_phrases": ["5个工作日"]},
+      {"source_key": "budget", "phrase": "百分之八", "accepted_draft_phrases": ["8%"]},
+      {"source_key": "acceptance", "phrase": "阻断缺陷"}
+    ]
+  },
+  {
+    "name": "harbor_facility_response",
+    "role": "manager",
+    "question": "整理港湾机房访客准入与设备告警应急处置规则",
+    "documents": [
+      {"key": "visitor", "title": "港湾机房访客准入规定", "text": "港湾机房概况：设备分区摆放。\n\n港湾登记说明：前台记录来访时间。\n\n港湾巡检说明：运维人员每日巡查。\n\n港湾机房访客入内前须由运维负责人批准，并由当班员工全程陪同；未登记证件号码不得放行。\n\n港湾归档说明：访客日志按月整理。"},
+      {"key": "alarm", "title": "港湾机房设备告警处置预案", "text": "港湾机房概况：监控台展示设备状态。\n\n港湾值班说明：交接班核对告警。\n\n港湾通信说明：对讲机保持畅通。\n\n港湾机房出现核心交换机连续十分钟离线告警时，值班人员须启动备用链路并立即通知网络负责人；恢复后记录切换时间。\n\n港湾归档说明：告警工单每周汇总。"}
+    ],
+    "source_keys": ["visitor", "alarm"],
+    "required_facts": [
+      {"source_key": "visitor", "phrase": "全程陪同"},
+      {"source_key": "alarm", "phrase": "十分钟", "accepted_draft_phrases": ["10分钟"]}
+    ]
+  },
+  {
+    "name": "quartz_training_audit",
+    "role": "manager",
+    "question": "整理石英岗位培训的资格验证、考核和记录留存要求",
+    "documents": [
+      {"key": "eligibility", "title": "石英岗位培训资格验证办法", "text": "石英培训概况：课程按部门安排。\n\n石英系统说明：员工通过门户报名。\n\n石英材料说明：课件存放在内网。\n\n石英高风险岗位培训报名须先核验有效岗位授权和最近一年安全培训记录；授权已过期者不得进入实操环节。\n\n石英通知说明：开课前发送提醒。"},
+      {"key": "assessment", "title": "石英岗位培训考核规则", "text": "石英培训概况：课程结束后收集反馈。\n\n石英教室说明：设备由管理员检查。\n\n石英签到说明：名单由讲师确认。\n\n石英高风险岗位考核须同时通过笔试和现场操作评估；任一环节不合格必须补训，不能只凭签到认定合格。\n\n石英通知说明：结果发送给主管。"},
+      {"key": "retention", "title": "石英岗位培训档案留存规定", "text": "石英培训概况：人事维护人员档案。\n\n石英目录说明：文件按年度存放。\n\n石英权限说明：管理员维护目录。\n\n石英高风险岗位培训的授权核验表、笔试卷和实操评估表须留存三年；销毁前由人事负责人复核清单。\n\n石英汇总说明：部门每季统计人数。"}
+    ],
+    "source_keys": ["eligibility", "assessment", "retention"],
+    "required_facts": [
+      {"source_key": "eligibility", "phrase": "最近一年", "accepted_draft_phrases": ["近一年", "最近1年"]},
+      {"source_key": "assessment", "phrase": "现场操作评估"},
+      {"source_key": "retention", "phrase": "三年", "accepted_draft_phrases": ["3年"]}
+    ]
+  }
+]

@@ -287,7 +287,7 @@ onUnmounted(() => { selection++; if (timer) clearInterval(timer) })
 
     <aside v-if="membersOpen && room" class="meeting-members"><div class="meeting-members-head"><div><strong>成员</strong><small>{{ room.members?.length ?? 0 }} 人</small></div><button type="button" title="关闭成员列表" aria-label="关闭成员列表" @click="membersOpen = false"><X :size="18" /></button></div><div class="meeting-member-list"><div v-for="member in room.members" :key="member.user_id" class="meeting-member"><span class="meeting-avatar">{{ member.username.slice(0, 1).toUpperCase() }}</span><div><strong>{{ member.username }}</strong><small>{{ member.user_id === room.owner_id ? '负责人' : member.user_id }}</small></div><button v-if="isOwner && member.user_id !== room.owner_id" type="button" :disabled="managing" :title="`移出 ${member.username}`" :aria-label="`移出 ${member.username}`" @click="remove(member.user_id)"><X :size="15" /></button></div></div><div v-if="isOwner" class="meeting-invite"><h2><UserPlus :size="16" />邀请成员</h2><label class="meeting-search"><Search :size="15" /><input v-model="memberSearch" type="search" placeholder="搜索账号或部门" aria-label="搜索可邀请账号" /></label><div class="meeting-candidates"><div v-for="candidate in availableCandidates" :key="candidate.user_id" class="meeting-candidate"><span><strong>{{ candidate.username }}</strong><small>{{ candidate.department_ids.join('、') }}</small></span><button type="button" :disabled="managing" :title="`邀请 ${candidate.username}`" :aria-label="`邀请 ${candidate.username}`" @click="invite(candidate.user_id)"><Plus :size="16" /></button></div><p v-if="!availableCandidates.length">没有可邀请的账号</p></div></div></aside>
 
-    <div v-if="createOpen" class="meeting-modal-overlay" @click.self="createOpen = false"><form class="meeting-modal" @submit.prevent="create"><div class="meeting-modal-head"><h2>创建部门会议室</h2><button type="button" title="关闭" aria-label="关闭" @click="createOpen = false"><X :size="18" /></button></div><label>所属部门<select v-model="createDepartment"><option v-for="department in user?.department_ids ?? []" :key="department" :value="department">{{ department }}</option></select></label><label>会议室名称<input v-model="createTitle" maxlength="80" required minlength="2" /></label><div class="meeting-modal-actions"><button type="button" @click="createOpen = false">取消</button><button class="meeting-primary" type="submit" :disabled="managing || !createTitle.trim()">创建会议室</button></div></form></div>
+    <div v-if="createOpen" class="meeting-modal-overlay" @click.self="createOpen = false"><form class="meeting-modal" role="dialog" aria-modal="true" aria-labelledby="meeting-create-title" @submit.prevent="create"><div class="meeting-modal-head"><h2 id="meeting-create-title">创建部门会议室</h2><button type="button" title="关闭" aria-label="关闭" @click="createOpen = false"><X :size="18" /></button></div><label>所属部门<select v-model="createDepartment"><option v-for="department in user?.department_ids ?? []" :key="department" :value="department">{{ department }}</option></select></label><label>会议室名称<input v-model="createTitle" maxlength="80" required minlength="2" /></label><div class="meeting-modal-actions"><button type="button" @click="createOpen = false">取消</button><button class="meeting-primary" type="submit" :disabled="managing || !createTitle.trim()">创建会议室</button></div></form></div>
     <div v-if="minutesOpen" class="meeting-modal-overlay" @click.self="minutesOpen = false">
       <section class="meeting-minutes" role="dialog" aria-modal="true" aria-label="会议纪要草稿">
         <div class="meeting-modal-head"><div><h2>会议纪要草稿</h2><small v-if="minutes">依据最近 {{ minutes.source_count }} 条消息 · #{{ minutes.first_message_id }}–#{{ minutes.last_message_id }}</small></div><button type="button" title="关闭" aria-label="关闭纪要" @click="minutesOpen = false"><X :size="18" /></button></div>
@@ -330,4 +330,116 @@ onUnmounted(() => { selection++; if (timer) clearInterval(timer) })
 .meeting-minutes-group{margin-top:18px}.meeting-minutes-group h3{font-size:12px;color:#2d5e45;margin:0 0 9px}.meeting-minutes-empty{font-size:11px;color:#a0afa4}
 .meeting-minutes-item{width:100%;display:flex;flex-direction:column;align-items:flex-start;gap:7px;text-align:left;background:#f7faf8;border:1px solid #e5eee8;border-radius:7px;padding:11px 13px;margin-bottom:7px;color:#304638;font-size:12px;line-height:1.6}.meeting-minutes-item:hover{background:#eaf4ed;border-color:#bad7c5}.meeting-minutes-item small{font-size:10px;color:#82978a}
 @media(max-width:560px){.meeting-chat-head{padding:0 9px}.meeting-head-actions{gap:4px}.meeting-members-button{padding:0 6px;font-size:10px}.meeting-minutes{padding:17px}}
+
+/* Match the assistant workspace's restrained green palette and spacing. */
+.meeting-page{height:calc(100dvh - 58px);grid-template-columns:280px minmax(0,1fr);background:#fff;color:var(--ink,#263b34)}
+.meeting-rooms{background:#fbfdfb;border-right-color:var(--line,#dfe9e3)}
+.meeting-rooms-head{min-height:68px;padding:17px 18px 11px}
+.meeting-rooms-head strong{font-size:15px;font-weight:700;color:var(--ink,#263b34)}
+.meeting-rooms-head small{font-size:11px;color:var(--muted,#71847a)}
+.meeting-rooms-head button,.meeting-members-head button{width:34px;height:34px;border-radius:8px}
+.meeting-search{height:42px;margin:4px 13px 14px;padding:0 12px;border-color:var(--line,#dfe9e3);border-radius:9px;color:#82988a}
+.meeting-search:focus-within{border-color:#78b69c;box-shadow:0 0 0 3px #e7f4ec}
+.meeting-search input{font-size:13px;color:var(--ink,#263b34)}
+.meeting-room-list{padding:0 9px;scrollbar-width:thin;scrollbar-color:#cbded1 transparent}
+.meeting-room-item{min-height:70px;gap:11px;padding:10px;border-radius:10px}
+.meeting-room-item:hover{background:#f0f6f2}
+.meeting-room-item.active{background:var(--brand-soft,#e8f4ee)}
+.meeting-room-icon{width:38px;height:38px;border-radius:9px;background:#e8f3eb;color:var(--brand-dark,#076b5d)}
+.meeting-room-item.active .meeting-room-icon{background:#d6ebde;color:var(--brand-dark,#076b5d)}
+.meeting-room-copy strong{font-size:13px;font-weight:650;color:var(--ink,#263b34)}
+.meeting-room-copy small{font-size:11px;color:var(--muted,#71847a)}
+.meeting-room-time{font-size:10px;color:#85988c}
+.meeting-chat-head{height:64px;padding:0 28px;border-bottom-color:var(--line,#dfe9e3)}
+.meeting-chat-title{gap:12px}
+.meeting-chat-title h1{font-size:16px;font-weight:680;color:var(--ink,#263b34)}
+.meeting-chat-title small{font-size:11px;color:var(--muted,#71847a)}
+.meeting-members-button{height:36px;border-color:var(--line,#dfe9e3);border-radius:9px;padding:0 12px;color:#486354;font-size:12px}
+.meeting-members-button:hover{background:#f3f8f4;border-color:#bcd7c7}
+.meeting-messages{padding:29px max(28px,calc((100% - 900px)/2)) 19px;scrollbar-width:thin;scrollbar-color:#cbded1 transparent}
+.meeting-message{gap:11px;margin-bottom:22px;max-width:min(80%,670px)}
+.meeting-avatar{width:32px;height:32px;border-radius:9px;background:#e8f0ea;color:#507361}
+.meeting-message-meta{margin-bottom:6px}
+.meeting-message-meta strong{font-size:12px;color:#3f5a4a}
+.meeting-message-meta time{font-size:11px;color:#8b9d91}
+.meeting-message p{padding:11px 15px;border-radius:4px 12px 12px 12px;background:#f3f7f4;color:var(--ink,#263b34);font-size:13px;line-height:1.7}
+.meeting-message.mine p{border-radius:12px 4px 12px 12px;background:var(--brand-soft,#e8f4ee)}
+.meeting-message.mine .meeting-avatar{background:#d6eadd;color:var(--brand-dark,#076b5d)}
+.meeting-composer{margin:8px max(22px,calc((100% - 900px)/2)) 18px;border-color:var(--line,#dfe9e3);border-radius:16px;box-shadow:0 4px 18px #1f4b360b}
+.meeting-composer:focus-within{border-color:#78b69c;box-shadow:0 0 0 3px #e7f4ec}
+.meeting-composer textarea{min-height:74px;max-height:170px;padding:16px 17px 0;color:var(--ink,#263b34);font-size:14px;resize:vertical}
+.meeting-composer textarea::placeholder{color:#8b9e91}
+.meeting-composer>div{padding:1px 12px 11px 17px}
+.meeting-composer span{font-size:11px;color:var(--muted,#71847a)}
+.meeting-composer button{width:37px;height:37px;border-radius:9px;background:var(--brand,#087f6c)}
+.meeting-composer button:hover:not(:disabled){background:var(--brand-dark,#076b5d)}
+.meeting-members{background:#fbfdfb;border-left-color:var(--line,#dfe9e3)}
+.meeting-primary{min-height:38px;border-radius:9px;background:var(--brand,#087f6c);font-size:12px;padding:0 15px}
+.meeting-modal,.meeting-minutes{border-radius:14px}
+@media(min-width:761px){.meeting-page:has(.meeting-members){grid-template-columns:280px minmax(0,1fr) minmax(290px,330px)}}
+@media(min-width:761px) and (max-width:1024px){
+  .meeting-page{height:calc(100dvh - 58px);display:flex;flex-direction:column}
+  .meeting-rooms{width:100%;height:176px;flex:none;border-right:0;border-bottom:1px solid var(--line,#dfe9e3)}
+  .meeting-rooms-head{min-height:43px;padding:7px 15px}
+  .meeting-rooms .meeting-search{display:flex;max-width:360px;margin:0 12px 8px}
+  .meeting-room-list{display:flex;gap:7px;overflow-x:auto;overflow-y:hidden;padding:3px 12px 8px}
+  .meeting-room-item{min-width:200px;max-width:240px;min-height:60px;padding:8px}
+  .meeting-room-time{display:none}
+  .meeting-main{flex:1}
+  .meeting-chat-head{height:60px;padding:0 17px}
+  .meeting-messages{padding:20px 22px}
+  .meeting-composer{margin:8px 16px 14px}
+  .meeting-page:has(.meeting-members){grid-template-columns:none}
+  .meeting-members{position:absolute;top:0;right:0;bottom:0;width:min(330px,100%);box-shadow:-8px 0 24px #19332216}
+}
+@media(max-width:760px){
+  .meeting-page{height:calc(100dvh - 56px);display:flex;flex-direction:column}
+  .meeting-rooms{height:126px;flex:none;border-right:0;border-bottom:1px solid var(--line,#dfe9e3)}
+  .meeting-rooms-head{min-height:44px;padding:7px 13px}
+  .meeting-rooms-head strong{font-size:13px}
+  .meeting-room-list{padding:4px 10px 10px}
+  .meeting-room-item{min-width:190px;max-width:240px;min-height:62px;padding:8px}
+  .meeting-chat-head{height:60px;padding:0 14px}
+  .meeting-messages{padding:19px 16px}
+  .meeting-message{max-width:92%}
+  .meeting-composer{margin:8px 12px 12px}
+}
+@media(max-width:560px){.meeting-chat-title h1{font-size:14px}.meeting-chat-title small{font-size:10px}.meeting-chat-title .meeting-room-icon{display:none}.meeting-members-button{padding:0 8px;font-size:11px}}
+
+/* Keep management controls in the same visual scale as the workspace. */
+.meeting-members{background:#fff}
+.meeting-members-head{min-height:64px;padding:13px 18px;border-bottom:1px solid var(--line,#e1e7e3)}
+.meeting-members-head strong{color:var(--ink,#243830);font-size:15px;font-weight:650}
+.meeting-members-head small{color:var(--muted,#687b70);font-size:12px}
+.meeting-member-list{padding:10px 12px;scrollbar-width:thin;scrollbar-color:#cbded1 transparent}
+.meeting-member{min-height:56px;gap:11px;padding:7px 8px;border-radius:9px}
+.meeting-member:hover{background:#f6f9f7}
+.meeting-member strong,.meeting-candidate strong{color:var(--ink,#243830);font-size:13px;font-weight:600}
+.meeting-member small,.meeting-candidate small{color:var(--muted,#687b70);font-size:11px}
+.meeting-member button,.meeting-candidate button{width:34px;height:34px;border-radius:8px}
+.meeting-member button:focus-visible,.meeting-candidate button:focus-visible{outline-color:var(--brand,#087f6c)}
+.meeting-invite{margin-top:0;padding-top:17px;border-top-color:var(--line,#e1e7e3)}
+.meeting-invite h2{margin:0 18px 10px;color:var(--ink,#243830);font-size:13px;font-weight:620}
+.meeting-invite .meeting-search{margin-bottom:10px}
+.meeting-candidates{padding:2px 12px 16px;scrollbar-width:thin;scrollbar-color:#cbded1 transparent}
+.meeting-candidate{min-height:50px;gap:8px;padding:7px 9px;border-radius:9px}
+.meeting-candidate span{min-width:0}
+.meeting-candidate strong,.meeting-candidate small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.meeting-candidates p{padding:9px;color:var(--muted,#687b70);font-size:12px}
+.meeting-modal-overlay{background:#17282080}
+.meeting-modal{width:min(440px,100%);max-height:calc(100dvh - 32px);overflow:auto;padding:24px;border:1px solid var(--line,#e1e7e3);border-radius:14px;box-shadow:0 20px 60px #173d2b24}
+.meeting-modal-head{margin-bottom:20px}
+.meeting-modal-head button{width:34px;height:34px;border-radius:9px}
+.meeting-modal h2{color:var(--ink,#243830);font-size:17px;font-weight:650}
+.meeting-modal label{gap:8px;margin-top:17px;color:#52695a;font-size:12px;font-weight:560}
+.meeting-modal input,.meeting-modal select{height:43px;padding:0 12px;border-color:var(--line,#e1e7e3);border-radius:9px;color:var(--ink,#243830);font-size:13px}
+.meeting-modal input:focus,.meeting-modal select:focus{border-color:#78b69c;box-shadow:0 0 0 3px #e7f4ec}
+.meeting-modal-actions{gap:9px;margin-top:26px}
+.meeting-modal-actions>button:first-child{height:38px;border-color:var(--line,#e1e7e3);border-radius:9px;color:#52695a;font-size:12px;font-weight:600}
+.meeting-modal-actions>button:first-child:hover{background:#f3f8f4}
+@media(max-width:560px){
+  .meeting-members{width:min(330px,100%)}
+  .meeting-modal{padding:19px}
+  .meeting-modal-actions>button{flex:1}
+}
 </style>

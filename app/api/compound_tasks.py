@@ -12,6 +12,7 @@ from app.api.collaboration import CollaborationInvalid, CollaborationModel
 from app.api.collaboration_runs import CollaborationRunRepository
 from app.api.documents import DocumentRepository
 from app.api.content import split_segments
+from app.agent.react import ReactModel
 from app.security.policy import ResourceAction, Subject
 
 
@@ -139,7 +140,9 @@ def _compose_and_collaborate_locked(subject: Subject, documents: DocumentReposit
                                     model: CollaborationModel, *, question: str, request_id: str,
                                     presentation_style: str | None = None,
                                     source_hints: list[dict] | None = None,
-                                    answer_reference: str | None = None) -> dict:
+                                    answer_reference: str | None = None,
+                                    enable_agentic_research: bool = False,
+                                    research_model: ReactModel | None = None) -> dict:
     """Replay never calls the model again; a failed run resumes via /collaborate."""
     input_hash = None
     if source_hints is not None:
@@ -164,7 +167,9 @@ def _compose_and_collaborate_locked(subject: Subject, documents: DocumentReposit
 
     try:
         item = runs.execute(subject, item["id"], artifacts, documents, model,
-                            item["draft_token"], request_id, presentation_style)
+                            item["draft_token"], request_id, presentation_style,
+                            enable_agentic_research=enable_agentic_research,
+                            research_model=research_model)
     except (SourceVersionChanged, DraftChanged):
         raise
     except Exception:
@@ -189,11 +194,15 @@ def compose_and_collaborate(subject: Subject, documents: DocumentRepository,
                             model: CollaborationModel, *, question: str, request_id: str,
                             presentation_style: str | None = None,
                             source_hints: list[dict] | None = None,
-                            answer_reference: str | None = None) -> dict:
+                            answer_reference: str | None = None,
+                            enable_agentic_research: bool = False,
+                            research_model: ReactModel | None = None) -> dict:
     key = (id(artifacts), subject.org_id, subject.user_id, request_id)
     with _request_lock(key):
         return _compose_and_collaborate_locked(
             subject, documents, artifacts, runs, model,
             question=question, request_id=request_id,
             presentation_style=presentation_style, source_hints=source_hints,
-            answer_reference=answer_reference)
+            answer_reference=answer_reference,
+            enable_agentic_research=enable_agentic_research,
+            research_model=research_model)

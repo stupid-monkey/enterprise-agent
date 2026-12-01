@@ -49,6 +49,39 @@ class PgMemoryMigrationTests(unittest.TestCase):
 
         return read_snapshot(path)
 
+    @unittest.skipUnless(os.getenv("MEMORY_TEST_DATABASE_URL"),
+                         "requires dedicated synthetic PostgreSQL test database")
+    def test_offline_import_preserves_multiple_sources_for_one_fact(self):
+        dsn = os.environ["MEMORY_TEST_DATABASE_URL"]
+        schema = "memory_test_" + uuid4().hex[:12]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "memory.sqlite3"
+            repository = UserMemoryRepository(path, default_auto_suggest=True)
+            try:
+                value = "门店巡检项目采用 A 协议"
+                for source in ("first-source", "second-source"):
+                    repository.upsert_auto(ALICE, "project_decision", value,
+                                           source, "我已经决定" + value)
+            finally:
+                repository.close()
+            snapshot = read_snapshot(path)
+            self.assertEqual(snapshot["scoped_facts"][0]["source_conversation_ids"],
+                             ["first-source", "second-source"])
+            try:
+                import_snapshot(snapshot, dsn, schema=schema)
+                pg = PgUserMemoryRepository(dsn, schema=schema)
+                try:
+                    self.assertEqual(pg.list_for(ALICE)[0]["source_conversation_ids"],
+                                     ["first-source", "second-source"])
+                    self.assertTrue(verify_snapshot(path, snapshot["source_sha256"],
+                                                    dsn, schema=schema)["verified"])
+                finally:
+                    pg.close()
+            finally:
+                with psycopg.connect(dsn, autocommit=True) as connection:
+                    connection.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(
+                        sql.Identifier(schema)))
+
     def test_offline_snapshot_contains_only_current_fact_and_no_jobs(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "memory.sqlite3"
@@ -65,6 +98,21 @@ class PgMemoryMigrationTests(unittest.TestCase):
             self.assertNotIn("设计师", output.getvalue())
             self.assertNotIn("知识库迁移", output.getvalue())
             self.assertIn("source_sha256", output.getvalue())
+
+    def test_offline_snapshot_preserves_multiple_scoped_facts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "memory.sqlite3"
+            repository = UserMemoryRepository(path, default_auto_suggest=True)
+            try:
+                repository.upsert(ALICE, "project_decision", "门店巡检项目采用 A 协议")
+                repository.upsert(ALICE, "project_decision", "财务改造项目采用 B 协议")
+            finally:
+                repository.close()
+            snapshot = read_snapshot(path)
+            self.assertEqual(snapshot["facts"], [])
+            self.assertEqual(len(snapshot["scoped_facts"]), 2)
+            self.assertEqual({row["value"] for row in snapshot["scoped_facts"]},
+                             {"门店巡检项目采用 A 协议", "财务改造项目采用 B 协议"})
 
     def test_snapshot_with_wal_is_rejected_before_read(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -225,6 +273,169 @@ class PgMemoryQueueTests(unittest.TestCase):
     def _enqueue(self, subject, question, conversation_id, context=()):
         self.first.register_source(subject, conversation_id)
         return self.first.enqueue_suggestion(subject, question, conversation_id, context)
+
+    def test_v9_to_v11_preserves_scoped_fact_and_is_idempotent(self):
+        fact = self.first.upsert(ALICE, "project_decision", "门店巡检项目采用 A 协议")
+        with self.first.connection.transaction():
+            self.first.connection.execute("""ALTER TABLE memory_scoped_fact
+                DROP COLUMN invalidated_at, DROP COLUMN superseded_by,
+                DROP COLUMN lifecycle_state""")
+            self.first.connection.execute("""ALTER TABLE memory_queue_schema_version
+                DROP CONSTRAINT memory_queue_schema_version_version_check""")
+            self.first.connection.execute("UPDATE memory_queue_schema_version SET version = 9")
+            self.first.connection.execute("""ALTER TABLE memory_queue_schema_version
+                ADD CONSTRAINT memory_queue_schema_version_version_check CHECK (version = 9)""")
+        self.first.create_schema()
+        self.first.create_schema()
+        self.assertEqual(self.first.connection.execute(
+            "SELECT version FROM memory_queue_schema_version").fetchone()["version"], 11)
+        self.assertEqual([row["id"] for row in self.first.list_for(ALICE)], [fact["id"]])
+        self.assertEqual(self.first.list_superseded_for(ALICE), [])
+
+    def test_v10_to_v11_backfills_source_chains(self):
+        fact = self.first.upsert(ALICE, "project_decision", "门店巡检项目采用 A 协议")
+        with self.first.connection.transaction():
+            self.first.connection.execute("""UPDATE memory_scoped_fact SET origin = 'auto',
+                source_conversation_id = 'older-source' WHERE id = %s""", (fact["id"],))
+            self.first.connection.execute("""ALTER TABLE memory_fact
+                DROP COLUMN source_conversation_ids""")
+            self.first.connection.execute("""ALTER TABLE memory_scoped_fact
+                DROP COLUMN source_conversation_ids""")
+            self.first.connection.execute("""ALTER TABLE memory_queue_schema_version
+                DROP CONSTRAINT memory_queue_schema_version_version_check""")
+            self.first.connection.execute("UPDATE memory_queue_schema_version SET version = 10")
+            self.first.connection.execute("""ALTER TABLE memory_queue_schema_version
+                ADD CONSTRAINT memory_queue_schema_version_version_check CHECK (version = 10)""")
+        self.first.create_schema()
+        self.assertEqual(self.first.connection.execute(
+            "SELECT version FROM memory_queue_schema_version").fetchone()["version"], 11)
+        self.assertEqual(self.first.list_for(ALICE)[0]["source_conversation_ids"],
+                         ["older-source"])
+
+    def test_duplicate_auto_scoped_fact_survives_one_source_deletion(self):
+        value = "门店巡检项目采用 A 协议"
+        question = "我已经决定" + value
+        for source in ("first-source", "second-source"):
+            job = self._enqueue(ALICE, question, source)
+            claim = self.first.claim_suggestion_job()
+            self.assertIsNotNone(self.first.apply_auto_fact(
+                job, claim["lease_token"], "project_decision", value))
+            self.first.finish_suggestion_job(job, claim["lease_token"])
+        fact = self.first.list_for(ALICE)[0]
+        self.assertEqual(fact["source_conversation_ids"],
+                         ["first-source", "second-source"])
+        self.assertEqual(self.first.discard_conversation_auto(ALICE, "second-source"), 0)
+        fact = self.first.list_for(ALICE)[0]
+        self.assertEqual(fact["source_conversation_ids"], ["first-source"])
+        self.assertEqual(self.first.discard_conversation_auto(ALICE, "first-source"), 1)
+        self.assertEqual(self.first.list_for(ALICE), [])
+
+    def test_duplicate_auto_preference_survives_one_source_deletion(self):
+        value = "以后讲课不要提供代码"
+        for source in ("first-source", "second-source"):
+            job = self._enqueue(ALICE, value, source)
+            claim = self.first.claim_suggestion_job()
+            self.assertIsNotNone(self.first.apply_auto_fact(
+                job, claim["lease_token"], "answer_preference", value))
+            self.first.finish_suggestion_job(job, claim["lease_token"])
+        self.assertEqual(self.first.list_for(ALICE)[0]["source_conversation_ids"],
+                         ["first-source", "second-source"])
+        self.assertEqual(self.first.discard_conversation_auto(ALICE, "second-source"), 0)
+        self.assertEqual(self.first.list_for(ALICE)[0]["source_conversation_ids"],
+                         ["first-source"])
+        self.assertEqual(self.first.discard_conversation_auto(ALICE, "first-source"), 1)
+        self.assertEqual(self.first.list_for(ALICE), [])
+
+    def test_v7_scoped_fact_migrates_into_v8_without_loss(self):
+        with self.first.connection.transaction():
+            self.first.connection.execute("DROP TABLE memory_scoped_fact")
+            self.first.connection.execute("""ALTER TABLE memory_queue_schema_version
+                DROP CONSTRAINT memory_queue_schema_version_version_check""")
+            self.first.connection.execute("UPDATE memory_queue_schema_version SET version = 7")
+            self.first.connection.execute("""ALTER TABLE memory_queue_schema_version
+                ADD CONSTRAINT memory_queue_schema_version_version_check CHECK (version = 7)""")
+            self.first.connection.execute("""INSERT INTO memory_fact
+                (org_id, owner_id, kind, value, origin, created_at, updated_at)
+                VALUES ('org-a', 'alice', 'project_decision',
+                        '门店巡检项目采用 A 协议', 'manual', now(), now())""")
+        self.first.create_schema()
+        self.assertEqual(self.first.connection.execute(
+            "SELECT version FROM memory_queue_schema_version").fetchone()["version"], 11)
+        self.assertEqual(self.first.connection.execute(
+            "SELECT count(*) AS n FROM memory_fact WHERE kind = 'project_decision'").fetchone()["n"], 0)
+        rows = self.second.list_for(ALICE)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["value"], "门店巡检项目采用 A 协议")
+        self.assertEqual(rows[0]["evidence_status"], "manual_confirmed")
+        self.assertTrue(self.second.delete_scoped(ALICE, "project_decision", rows[0]["id"]))
+        self.assertEqual(self.first.list_for(ALICE), [])
+
+    def test_multiple_auto_scoped_facts_and_source_cleanup(self):
+        values = (("source-a", "门店巡检项目采用 A 协议"),
+                  ("source-b", "财务改造项目采用 B 协议"))
+        for source, value in values:
+            question = "我已经决定" + value
+            job = self._enqueue(ALICE, question, source)
+            claim = self.second.claim_suggestion_job()
+            self.assertEqual(claim["id"], job)
+            saved = self.second.apply_auto_fact(job, claim["lease_token"],
+                                                "project_decision", value)
+            self.assertIsNotNone(saved)
+            self.assertEqual(saved["scope_key"].split(":", 1)[0], "project")
+            self.assertTrue(self.second.finish_suggestion_job(job, claim["lease_token"]))
+        self.assertEqual(len(self.first.list_for(ALICE)), 2)
+        self.assertEqual(self.first.discard_conversation_auto(ALICE, "source-a"), 1)
+        self.assertEqual([row["value"] for row in self.second.list_for(ALICE)],
+                         ["财务改造项目采用 B 协议"])
+
+    def test_explicit_replacement_commits_new_fact_and_suppresses_old(self):
+        old_value = "门店巡检项目采用 A 协议"
+        old_text = "我已经决定" + old_value
+        old_job = self._enqueue(ALICE, old_text, "old-decision-source")
+        old_claim = self.second.claim_suggestion_job()
+        old = self.second.apply_auto_fact(old_job, old_claim["lease_token"],
+                                          "project_decision", old_value)
+        self.assertIsNotNone(old)
+        self.second.finish_suggestion_job(old_job, old_claim["lease_token"])
+        replacement = "我已经决定把门店巡检项目的协议从 A 改为 B"
+        new_job = self._enqueue(ALICE, replacement, "new-decision-source")
+        new_claim = self.second.claim_suggestion_job()
+        new = self.second.apply_auto_fact(new_job, new_claim["lease_token"],
+                                          "project_decision", replacement)
+        self.assertIsNotNone(new)
+        self.second.finish_suggestion_job(new_job, new_claim["lease_token"])
+        self.assertEqual([row["id"] for row in self.first.list_for(ALICE)], [new["id"]])
+        historical = self.first.list_superseded_for(ALICE)
+        self.assertEqual([row["id"] for row in historical], [old["id"]])
+        self.assertEqual(historical[0]["superseded_by"], new["id"])
+        self.assertIsNotNone(historical[0]["invalidated_at"])
+        self.assertEqual(self.first.list_superseded_for(BOB), [])
+        replay_job = self._enqueue(ALICE, old_text, "replay-source")
+        replay_claim = self.second.claim_suggestion_job()
+        self.assertIsNone(self.second.apply_auto_fact(replay_job, replay_claim["lease_token"],
+                                                      "project_decision", old_value))
+        self.assertEqual([row["id"] for row in self.first.list_for(ALICE)], [new["id"]])
+        self.first.discard_conversation_auto(ALICE, "old-decision-source")
+        self.assertEqual(self.first.list_superseded_for(ALICE), [])
+
+    def test_older_replacement_job_cannot_erase_newer_fact(self):
+        from app.api.memory_scope import memory_scope, scoped_memory_id
+        replacement = "我已经决定把门店巡检项目的协议从 A 改为 B"
+        job = self._enqueue(ALICE, replacement, "replacement-source")
+        claim = self.second.claim_suggestion_job()
+        old_value = "门店巡检项目采用 A 协议"
+        self.first.register_source(ALICE, "newer-old-source")
+        self.first.connection.execute("""INSERT INTO memory_scoped_fact
+            (id, org_id, owner_id, kind, scope_key, value, evidence_status,
+             origin, source_conversation_id, created_at, updated_at, expires_at)
+            VALUES (%s, 'org-a', 'alice', 'project_decision', %s, %s,
+                    'user_stated', 'auto', 'newer-old-source', now(),
+                    clock_timestamp(), now() + interval '180 days')""",
+            (scoped_memory_id("project_decision", old_value),
+             memory_scope(old_value), old_value))
+        self.assertIsNone(self.second.apply_auto_fact(job, claim["lease_token"],
+                                                  "project_decision", replacement))
+        self.assertEqual([row["value"] for row in self.first.list_for(ALICE)], [old_value])
 
     def test_candidate_review_is_owner_scoped_and_manual_confirmation_wins(self):
         question = "我是设计师，正在负责知识库迁移"
@@ -616,7 +827,7 @@ class PgMemoryQueueTests(unittest.TestCase):
             try:
                 repository.create_schema()
                 self.assertEqual(repository.connection.execute(
-                    "SELECT version FROM memory_queue_schema_version").fetchone()["version"], 6)
+                    "SELECT version FROM memory_queue_schema_version").fetchone()["version"], 11)
                 self.assertIsNotNone(repository.connection.execute(
                     "SELECT to_regclass('memory_fact_guard') AS name").fetchone()["name"])
                 self.assertIsNotNone(repository.connection.execute(
@@ -665,7 +876,7 @@ class PgMemoryQueueTests(unittest.TestCase):
             try:
                 repository.create_schema()
                 self.assertEqual(repository.connection.execute(
-                    "SELECT version FROM memory_queue_schema_version").fetchone()["version"], 6)
+                    "SELECT version FROM memory_queue_schema_version").fetchone()["version"], 11)
                 self.assertEqual(repository.list_suggestions(ALICE)[0]["id"], "candidate")
                 self.assertTrue(repository.register_source(ALICE, "existing"))
                 repository.set_auto_suggest(ALICE, True)

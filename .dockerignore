@@ -10,4 +10,7 @@ frontend/
 prototype/
 docs/
 eval/
+!eval/
+eval/*
+!eval/requirements-retrieval.txt
 tests/

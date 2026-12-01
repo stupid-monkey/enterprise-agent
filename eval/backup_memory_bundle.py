@@ -30,7 +30,7 @@ from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 ROOT = Path(__file__).resolve().parents[1]
 MAGIC = b"EAMEM1"
 PG_TABLES = ("memory_schema_version", "memory_queue_schema_version",
-             "memory_fact", "memory_source", "memory_setting",
+             "memory_fact", "memory_scoped_fact", "memory_episode", "memory_source", "memory_setting",
              "memory_suppression", "memory_job", "memory_job_effect",
              "memory_job_failure", "memory_fact_guard", "memory_suggestion",
              "memory_enqueue_receipt", "memory_import_manifest")

@@ -1,0 +1,77 @@
+[
+  {
+    "name": "release_governance",
+    "role": "manager",
+    "question": "结合产品与安全制度，分别整理产品上线前放行要求以及上线异常处置要求，形成两章节汇报草稿",
+    "outline": ["上线前回归测试与高危漏洞放行", "上线后交易错误率回滚与密钥泄露处置"],
+    "documents": [
+      {
+        "key": "product",
+        "title": "产品上线管理制度",
+        "text": "产品上线背景：产品组每周召开例会，讨论需求与排期。\n\n产品上线页面：发布计划在系统中展示版本号和负责人。\n\n产品上线沟通：测试组维护问题清单，运营组准备公告。\n\n产品上线前须完成核心流程回归测试，并由产品负责人签署验收清单；未签署不得放行。\n\n产品上线后若核心交易错误率连续十分钟超过百分之三，值班人员须立即回滚至上一稳定版本并登记事件编号。"
+      },
+      {
+        "key": "security",
+        "title": "上线安全审核与应急制度",
+        "text": "上线安全背景：安全团队每月汇总风险趋势。\n\n上线安全页面：扫描报告按项目编号保存。\n\n上线安全沟通：值班表每周更新，联系人由主管维护。\n\n上线前须完成高危漏洞扫描且无未关闭高危项，并由安全负责人批准放行；不得仅凭测试通过上线。\n\n上线后发现生产密钥泄露时，安全值班员须在十五分钟内吊销相关令牌并通知安全负责人。"
+      }
+    ],
+    "source_keys": ["product", "security"],
+    "required_facts": [
+      {"section_index": 0, "source_key": "product", "phrase": "产品负责人签署验收清单"},
+      {"section_index": 0, "source_key": "security", "phrase": "无未关闭高危项"},
+      {"section_index": 1, "source_key": "product", "phrase": "连续十分钟超过百分之三", "accepted_draft_phrases": ["连续10分钟超过3%", "连续十分钟超过3%"]},
+      {"section_index": 1, "source_key": "security", "phrase": "十五分钟内吊销相关令牌", "accepted_draft_phrases": ["15分钟内吊销相关令牌"]}
+    ]
+  },
+  {
+    "name": "supplier_onboarding",
+    "role": "manager",
+    "question": "结合采购与合规资料，分别整理供应商准入审查以及合同变更审批，形成两章节汇报草稿",
+    "outline": ["供应商证照与最终受益人准入审查", "供应商合同增额与境外数据访问变更审批"],
+    "documents": [
+      {
+        "key": "procurement",
+        "title": "供应商采购与合同管理办法",
+        "text": "供应商采购背景：采购部每季度整理供应商名单。\n\n供应商采购系统：申请页面展示联系人和经营范围。\n\n供应商采购归档：合同文本按年度存入目录。\n\n供应商准入前采购经理须核验营业执照和资质证照的有效期，证照过期不得进入比选。\n\n合同追加金额超过原合同百分之十时，采购经理须暂停下单并取得财务总监书面批准。"
+      },
+      {
+        "key": "compliance",
+        "title": "供应商合规审查制度",
+        "text": "供应商合规背景：合规团队定期维护风险地图。\n\n供应商合规系统：历史调查记录按编号检索。\n\n供应商合规沟通：问题反馈通过内部工单流转。\n\n供应商准入审查须识别最终受益所有人，并由合规负责人完成制裁名单核查后方可建档。\n\n合同变更涉及境外数据访问时，须由法务和隐私负责人共同批准，未经批准不得开放数据接口。"
+      }
+    ],
+    "source_keys": ["procurement", "compliance"],
+    "required_facts": [
+      {"section_index": 0, "source_key": "procurement", "phrase": "资质证照的有效期"},
+      {"section_index": 0, "source_key": "compliance", "phrase": "最终受益所有人"},
+      {"section_index": 1, "source_key": "procurement", "phrase": "超过原合同百分之十", "accepted_draft_phrases": ["超过原合同10%"]},
+      {"section_index": 1, "source_key": "compliance", "phrase": "法务和隐私负责人共同批准"}
+    ]
+  },
+  {
+    "name": "customer_incident",
+    "role": "manager",
+    "question": "结合客服与隐私制度，分别整理客户事件受理与分级、恢复后的关闭与留档，形成两章节汇报草稿",
+    "outline": ["客户故障与个人信息事件受理分级", "客户恢复确认与访问日志留档"],
+    "documents": [
+      {
+        "key": "support",
+        "title": "客户故障响应规范",
+        "text": "客户故障背景：服务台每日汇总工单数量。\n\n客户故障系统：工单页面展示负责团队。\n\n客户故障沟通：值班表在内部平台更新。\n\n客户故障影响核心业务时，服务台须在三十分钟内通知值班经理并将工单升为一级事件。\n\n客户故障恢复后须取得客户书面确认，再由服务台登记恢复时间和根因摘要后关闭工单。"
+      },
+      {
+        "key": "privacy",
+        "title": "客户数据事件处置与记录制度",
+        "text": "客户数据背景：隐私团队每月检查访问日志。\n\n客户数据系统：事件编号由监控平台生成。\n\n客户数据沟通：例会只讨论已脱敏统计。\n\n客户事件涉及个人信息泄露时，隐私负责人须在两小时内完成影响范围初判并启动数据事件流程。\n\n客户数据事件关闭后，调查记录和访问日志须留存九十天，销毁前由隐私负责人复核。"
+      }
+    ],
+    "source_keys": ["support", "privacy"],
+    "required_facts": [
+      {"section_index": 0, "source_key": "support", "phrase": "三十分钟内通知值班经理", "accepted_draft_phrases": ["30分钟内通知值班经理"]},
+      {"section_index": 0, "source_key": "privacy", "phrase": "两小时内完成影响范围初判", "accepted_draft_phrases": ["2小时内完成影响范围初判"]},
+      {"section_index": 1, "source_key": "support", "phrase": "客户书面确认"},
+      {"section_index": 1, "source_key": "privacy", "phrase": "留存九十天", "accepted_draft_phrases": ["留存90天"]}
+    ]
+  }
+]

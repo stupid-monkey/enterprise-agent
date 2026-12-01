@@ -1,4 +1,4 @@
-"""Three-path composition comparison; offline by default, optional live model."""
+"""Composition path comparison; agentic research is an explicit experiment."""
 
 import argparse
 import hashlib
@@ -15,6 +15,7 @@ from typing import Callable
 
 from docx import Document
 
+from app.agent.react import OpenAIReactModel, ReactModel
 from app.api.artifacts import ArtifactRepository, CompositionNoEvidence
 from app.api.collaboration import (CollaborationInvalid, CollaborationModel,
                                    OpenAICollaborationModel)
@@ -29,6 +30,7 @@ from eval.evaluate_authorized_search import SUBJECTS
 
 CASES = Path(__file__).with_name("composition_cases.json")
 VARIANTS = ("single_agent", "fixed_workflow", "collaboration")
+ALL_VARIANTS = (*VARIANTS, "agentic_research")
 
 
 class CompositionRunFailed(CollaborationInvalid):
@@ -88,6 +90,37 @@ class ObservedModel:
                 self.usage_records.append({"stage": stage, **usage})
 
 
+class SyntheticResearchModel:
+    """Choose one authorized search, then quote observed text; no quality claims."""
+
+    def decide(self, question: str, observations: list[dict]) -> dict:
+        if not observations:
+            return {"action": "search", "query": question.split("。本节重点：", 1)[-1][:200]}
+        evidence = observations[-1]["evidence"]
+        if not evidence:
+            return {"action": "finish", "quotes": []}
+        return {"action": "finish", "quotes": [
+            {"observation_id": observations[-1]["id"], "evidence_index": index,
+             "quote": source["text"][:400]}
+            for index, source in enumerate(evidence)]}
+
+
+class ObservedResearchModel:
+    def __init__(self, delegate: ReactModel):
+        self.delegate = delegate
+        self.calls = 0
+        self.usage_records: list[dict] = []
+
+    def decide(self, question: str, observations: list[dict]) -> dict:
+        self.calls += 1
+        try:
+            return self.delegate.decide(question, observations)
+        finally:
+            usage = getattr(self.delegate, "last_usage", None)
+            if usage is not None:
+                self.usage_records.append({"stage": "research", **usage})
+
+
 def _single_agent(question: str, subject: Subject, documents: DocumentRepository,
                   artifacts: ArtifactRepository, model: CollaborationModel) -> dict:
     candidates = authorized_candidates(question, subject, documents)
@@ -141,7 +174,8 @@ def _single_agent(question: str, subject: Subject, documents: DocumentRepository
 
 def _run_variant(variant: str, case: dict, model: CollaborationModel,
                  subject: Subject, documents: DocumentRepository,
-                 artifacts: ArtifactRepository, runs: CollaborationRunRepository) -> dict:
+                 artifacts: ArtifactRepository, runs: CollaborationRunRepository,
+                 research_model: ReactModel) -> dict:
     question = case["question"]
     if variant == "single_agent":
         return _single_agent(question, subject, documents, artifacts, model)
@@ -161,9 +195,11 @@ def _run_variant(variant: str, case: dict, model: CollaborationModel,
         if result is None:
             raise CompositionNoEvidence()
         return result
-    if variant == "collaboration":
+    if variant in ("collaboration", "agentic_research"):
         result = compose_and_collaborate(subject, documents, artifacts, runs, model,
-                                         question=question, request_id="offline-collaboration")
+                                         question=question, request_id="offline-" + variant,
+                                         enable_agentic_research=variant == "agentic_research",
+                                         research_model=research_model)
         if result["status"] != "completed":
             run = result.get("run") or {}
             raise CompositionRunFailed(run.get("error_code") or "COMPOSITION_INCOMPLETE",
@@ -202,8 +238,13 @@ def _evidence_valid(item: dict, subject: Subject, documents: DocumentRepository)
 
 
 def run_case(variant: str, case: dict, model: CollaborationModel | None = None,
-             *, include_review_text: bool = False) -> dict:
+             *, include_review_text: bool = False,
+             research_model: ReactModel | None = None) -> dict:
     observed = ObservedModel(model if model is not None else SyntheticModel())
+    observed_research = ObservedResearchModel(
+        research_model if research_model is not None else
+        (OpenAIReactModel(allowed_tools=frozenset({"search"}))
+         if isinstance(observed.delegate, OpenAICollaborationModel) else SyntheticResearchModel()))
     documents = DocumentRepository(":memory:", seed_demo=True)
     artifacts = ArtifactRepository(":memory:")
     runs = CollaborationRunRepository(":memory:")
@@ -215,7 +256,8 @@ def run_case(variant: str, case: dict, model: CollaborationModel | None = None,
     error_stage = None
     try:
         try:
-            item = _run_variant(variant, case, observed, subject, documents, artifacts, runs)
+            item = _run_variant(variant, case, observed, subject, documents, artifacts, runs,
+                                observed_research)
         except CompositionNoEvidence:
             status, item = "no_evidence", None
         except Exception as exc:
@@ -229,12 +271,18 @@ def run_case(variant: str, case: dict, model: CollaborationModel | None = None,
             passed = not expected and status == "no_evidence" and not observed.calls
             return {"case": case["name"], "variant": variant, "status": status,
                     "error_code": error_code, "error_stage": error_stage, "passed": passed,
-                    "model_calls": len(observed.calls),
-                    "reported_input_tokens": sum(x["input_tokens"] for x in observed.usage_records),
-                    "reported_output_tokens": sum(x["output_tokens"] for x in observed.usage_records),
-                    "usage_reported_calls": len(observed.usage_records),
+                    "research_used": False,
+                    "model_calls": len(observed.calls) + observed_research.calls,
+                    "research_model_calls": observed_research.calls,
+                    "reported_input_tokens": sum(x["input_tokens"] for x in
+                                                 observed.usage_records + observed_research.usage_records),
+                    "reported_output_tokens": sum(x["output_tokens"] for x in
+                                                  observed.usage_records + observed_research.usage_records),
+                    "usage_reported_calls": len(observed.usage_records) + len(observed_research.usage_records),
                     "latency_ms": round((time.perf_counter() - start) * 1000, 2)}
         selected = set(item["source_ids"])
+        research_used = any(step.get("agent") == "research"
+                            for step in item.get("collaboration_trace", []))
         supported = _evidence_valid(item, subject, documents)
         fact = "".join(case["expected_fact"].split())
         fact_covered = any(fact in "".join(draft.get("ai_text", "").split())
@@ -245,14 +293,20 @@ def run_case(variant: str, case: dict, model: CollaborationModel | None = None,
         download = artifacts.download(subject, item["id"], documents) if confirmed else None
         file_valid = bool(download and download[1][:2] == b"PK" and
                           Document(io.BytesIO(download[1])).paragraphs)
-        passed = bool(expected and expected <= selected and supported and fact_covered and file_valid)
+        passed = bool(expected and expected <= selected and supported and fact_covered and file_valid
+                      and (variant != "agentic_research" or research_used))
         result = {"case": case["name"], "variant": variant, "status": status,
                 "selected_ids": sorted(selected), "expected_ids_found": expected <= selected,
                 "citation_supported": supported, "expected_fact_present": fact_covered,
-                "docx_valid": file_valid, "passed": passed, "model_calls": len(observed.calls),
-                "reported_input_tokens": sum(x["input_tokens"] for x in observed.usage_records),
-                "reported_output_tokens": sum(x["output_tokens"] for x in observed.usage_records),
-                "usage_reported_calls": len(observed.usage_records),
+                 "docx_valid": file_valid, "research_used": research_used,
+                 "passed": passed,
+                 "model_calls": len(observed.calls) + observed_research.calls,
+                 "research_model_calls": observed_research.calls,
+                 "reported_input_tokens": sum(x["input_tokens"] for x in
+                                              observed.usage_records + observed_research.usage_records),
+                 "reported_output_tokens": sum(x["output_tokens"] for x in
+                                               observed.usage_records + observed_research.usage_records),
+                 "usage_reported_calls": len(observed.usage_records) + len(observed_research.usage_records),
                 "latency_ms": round((time.perf_counter() - start) * 1000, 2)}
         if include_review_text:
             result["review_text"] = "\n\n".join(
@@ -270,6 +324,8 @@ def evaluate(cases: list[dict] | None = None, *, variants: tuple[str, ...] = VAR
     cases = cases if cases is not None else json.loads(CASES.read_text(encoding="utf-8"))
     if not cases or not variants:
         raise ValueError("EMPTY_EVALUATION_SET")
+    if any(variant not in ALL_VARIANTS for variant in variants):
+        raise ValueError("UNKNOWN_VARIANT")
     results = [run_case(variant, case, model_factory(), include_review_text=include_review_text)
                for case in cases for variant in variants]
     summary = {}
@@ -307,8 +363,8 @@ if __name__ == "__main__":
     parser.add_argument("--live", action="store_true", help="Call the configured paid model on synthetic data")
     parser.add_argument("--case", action="append", help="Select a case by name (repeatable)")
     parser.add_argument("--all-cases", action="store_true", help="Explicitly include every case in live mode")
-    parser.add_argument("--variant", action="append", choices=VARIANTS,
-                        help="Select a variant (repeatable); default is all three")
+    parser.add_argument("--variant", action="append", choices=ALL_VARIANTS,
+                        help="Select a variant (repeatable); default is the three established paths")
     parser.add_argument("--blind-review-dir", type=Path,
                         help="Write randomized review cards and a separate answer key for synthetic cases")
     args = parser.parse_args()

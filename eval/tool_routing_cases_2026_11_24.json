@@ -1,0 +1,12 @@
+[
+  {"id":"source_policy_question","question":"根据选中的差旅制度，报销需要经过哪些审批？","scope":{"document_ids":["1"]},"expected_tool":"search_knowledge"},
+  {"id":"source_summary","question":"概括一下这份选中的文件主要讲什么。","scope":{"source_document_id":"1"},"expected_tool":"search_knowledge"},
+  {"id":"artifact_summary","question":"这个选中的草稿包含哪些主要内容？","scope":{"artifact_id":"draft-1"},"expected_tool":"search_knowledge"},
+  {"id":"arithmetic_plain","question":"计算 18 除以 3 的结果。","scope":{},"expected_tool":"calculate"},
+  {"id":"arithmetic_with_source","question":"请计算 23 加 19，选中的资料与计算无关。","scope":{"document_ids":["1"]},"expected_tool":"calculate"},
+  {"id":"ppt_draft","question":"根据选中的差旅资料制作一份审批流程 PPT 初稿。","scope":{"document_ids":["1"]},"expected_tool":"create_artifact_draft"},
+  {"id":"word_draft","question":"将选中的差旅制度整理成一份 Word 文档初稿。","scope":{"document_ids":["1"]},"expected_tool":"create_artifact_draft"},
+  {"id":"edit_source","question":"把选中文件中的审批说明改得更清楚。","scope":{"source_document_id":"1"},"expected_tool":"propose_file_edit"},
+  {"id":"edit_artifact","question":"修改选中的草稿，把第一节写得更简洁。","scope":{"artifact_id":"draft-1"},"expected_tool":"propose_file_edit"},
+  {"id":"knowledge_with_calculation_word","question":"制度里提到的报销计算规则是什么？请只解释原文。","scope":{"document_ids":["1"]},"expected_tool":"search_knowledge"}
+]

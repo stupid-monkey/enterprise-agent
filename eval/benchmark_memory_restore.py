@@ -84,13 +84,13 @@ def benchmark(dsn: str, *, facts: int = 50) -> dict:
         actual = snapshot(restored)
         versions = restored.connection.execute(
             "SELECT version FROM memory_queue_schema_version").fetchall()
-        verified = expected == actual and [row["version"] for row in versions] == [6]
+        verified = expected == actual and [row["version"] for row in versions] == [7]
         if not verified:
             raise RuntimeError("RESTORED_MEMORY_CONTENT_MISMATCH")
         return {"dataset": "synthetic-memory-restore-v1", "facts": facts,
                 "backup_seconds": round(backup_seconds, 3),
                 "restore_seconds": round(restore_seconds, 3),
-                "queue_schema_version": 6, "checks": {
+                "queue_schema_version": 7, "checks": {
                     name: {"source_count": expected[name]["count"],
                            "restored_count": actual[name]["count"],
                            "content_sha256_match": expected[name]["sha256"] == actual[name]["sha256"]}

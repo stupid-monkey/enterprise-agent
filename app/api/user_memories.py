@@ -10,9 +10,15 @@ from pathlib import Path
 from uuid import uuid4
 
 from app.security.policy import Subject
+from app.api.memory_scope import (MAX_SCOPED_FACTS_PER_KIND, SCOPED_KINDS,
+                                  explicitly_replaced_auto_ids, memory_scope,
+                                  scoped_memory_id)
+from app.api.memory_episodes import (EPISODE_LIFETIME_DAYS, MAX_EPISODES_PER_OWNER,
+                                     durable_episode_candidate, episode_id)
+from app.api.memory_source_chain import add_source, remove_source, sources
 
 
-MEMORY_KINDS = ("role", "task", "answer_preference")
+MEMORY_KINDS = ("role", "task", "answer_preference", "project_decision", "work_rule")
 MEMORY_JOB_LEASE = timedelta(seconds=90)
 MAX_MEMORY_JOB_ATTEMPTS = 3
 MEMORY_FAILURE_RETENTION = timedelta(days=7)
@@ -50,6 +56,67 @@ class UserMemoryRepository:
                 self._db.execute("ALTER TABLE user_memories ADD COLUMN source_conversation_id TEXT")
             if "expires_at" not in columns:
                 self._db.execute("ALTER TABLE user_memories ADD COLUMN expires_at TEXT")
+            if "source_conversation_ids" not in columns:
+                self._db.execute("""ALTER TABLE user_memories ADD COLUMN
+                    source_conversation_ids TEXT NOT NULL DEFAULT '[]'""")
+            self._db.execute("""CREATE TABLE IF NOT EXISTS memory_scoped_fact (
+                id TEXT NOT NULL, org_id TEXT NOT NULL, owner_id TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK (kind IN ('project_decision', 'work_rule')),
+                scope_key TEXT NOT NULL, value TEXT NOT NULL,
+                evidence_status TEXT NOT NULL CHECK (evidence_status IN ('user_stated', 'manual_confirmed')),
+                origin TEXT NOT NULL CHECK (origin IN ('auto', 'manual')),
+                source_conversation_id TEXT, created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL, expires_at TEXT,
+                PRIMARY KEY (org_id, owner_id, id)
+            )""")
+            scoped_columns = {row["name"] for row in self._db.execute(
+                "PRAGMA table_info(memory_scoped_fact)")}
+            if "lifecycle_state" not in scoped_columns:
+                self._db.execute("""ALTER TABLE memory_scoped_fact ADD COLUMN
+                    lifecycle_state TEXT NOT NULL DEFAULT 'active'""")
+            if "superseded_by" not in scoped_columns:
+                self._db.execute("ALTER TABLE memory_scoped_fact ADD COLUMN superseded_by TEXT")
+            if "invalidated_at" not in scoped_columns:
+                self._db.execute("ALTER TABLE memory_scoped_fact ADD COLUMN invalidated_at TEXT")
+            if "source_conversation_ids" not in scoped_columns:
+                self._db.execute("""ALTER TABLE memory_scoped_fact ADD COLUMN
+                    source_conversation_ids TEXT NOT NULL DEFAULT '[]'""")
+            for table in ("user_memories", "memory_scoped_fact"):
+                for old in self._db.execute(f"""SELECT rowid, source_conversation_id
+                    FROM {table} WHERE origin = 'auto' AND source_conversation_id IS NOT NULL
+                    AND source_conversation_ids = '[]'""").fetchall():
+                    self._db.execute(f"UPDATE {table} SET source_conversation_ids = ? WHERE rowid = ?",
+                                     (json.dumps([old["source_conversation_id"]]), old["rowid"]))
+            self._db.execute("""CREATE INDEX IF NOT EXISTS memory_scoped_source
+                ON memory_scoped_fact(org_id, owner_id, source_conversation_id)""")
+            self._db.execute("""CREATE TABLE IF NOT EXISTS memory_episode (
+                id TEXT NOT NULL, org_id TEXT NOT NULL, owner_id TEXT NOT NULL,
+                scope_key TEXT NOT NULL, value TEXT NOT NULL,
+                source_conversation_id TEXT NOT NULL, created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL, expires_at TEXT NOT NULL,
+                PRIMARY KEY (org_id, owner_id, id)
+            )""")
+            self._db.execute("""CREATE INDEX IF NOT EXISTS memory_episode_source
+                ON memory_episode(org_id, owner_id, source_conversation_id)""")
+            legacy_scoped = self._db.execute("""SELECT org_id, owner_id, kind, value,
+                origin, source_conversation_id, source_conversation_ids,
+                created_at, updated_at, expires_at
+                FROM user_memories WHERE kind IN ('project_decision', 'work_rule')""").fetchall()
+            for old in legacy_scoped:
+                self._db.execute("""INSERT OR IGNORE INTO memory_scoped_fact
+                    (id, org_id, owner_id, kind, scope_key, value, evidence_status,
+                     origin, source_conversation_id, source_conversation_ids,
+                     created_at, updated_at, expires_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (scoped_memory_id(old["kind"], old["value"]), old["org_id"],
+                     old["owner_id"], old["kind"], memory_scope(old["value"]),
+                     old["value"], "manual_confirmed" if old["origin"] == "manual"
+                     else "user_stated", old["origin"], old["source_conversation_id"],
+                     old["source_conversation_ids"],
+                     old["created_at"], old["updated_at"], old["expires_at"]))
+            if legacy_scoped:
+                self._db.execute("""DELETE FROM user_memories
+                    WHERE kind IN ('project_decision', 'work_rule')""")
             self._db.execute("""CREATE TABLE IF NOT EXISTS memory_settings (
                 org_id TEXT NOT NULL, owner_id TEXT NOT NULL, auto_suggest INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (org_id, owner_id)
@@ -283,7 +350,7 @@ class UserMemoryRepository:
         return [dict(row) for row in rows]
 
     def discard_conversation_suggestions(self, subject: Subject, conversation_id: str) -> None:
-        """Remove pending and automatic facts whose only recorded source was deleted."""
+        """Remove a source; keep an automatic fact while another source supports it."""
         with self._lock, self._db:
             params = (subject.org_id, subject.user_id, conversation_id)
             self._db.execute("""DELETE FROM memory_suggestions WHERE org_id = ? AND owner_id = ?
@@ -292,8 +359,107 @@ class UserMemoryRepository:
                 AND source_conversation_id = ?""", params)
             self._db.execute("""DELETE FROM memory_suggestion_failures WHERE org_id = ? AND owner_id = ?
                 AND source_conversation_id = ?""", params)
-            self._db.execute("""DELETE FROM user_memories WHERE org_id = ? AND owner_id = ?
-                AND source_conversation_id = ? AND origin = 'auto'""", params)
+            for row in self._db.execute("""SELECT kind, source_conversation_id,
+                    source_conversation_ids FROM user_memories WHERE org_id = ?
+                    AND owner_id = ? AND origin = 'auto'""",
+                    (subject.org_id, subject.user_id)).fetchall():
+                current = sources(row["source_conversation_ids"], row["source_conversation_id"])
+                if conversation_id not in current:
+                    continue
+                remaining = remove_source(current, conversation_id)
+                if remaining:
+                    self._db.execute("""UPDATE user_memories SET source_conversation_id = ?,
+                        source_conversation_ids = ? WHERE org_id = ? AND owner_id = ?
+                        AND kind = ? AND origin = 'auto'""",
+                        (remaining[-1], json.dumps(remaining), subject.org_id,
+                         subject.user_id, row["kind"]))
+                else:
+                    self._db.execute("""DELETE FROM user_memories WHERE org_id = ?
+                        AND owner_id = ? AND kind = ? AND origin = 'auto'""",
+                        (subject.org_id, subject.user_id, row["kind"]))
+            for row in self._db.execute("""SELECT id, source_conversation_id,
+                    source_conversation_ids FROM memory_scoped_fact WHERE org_id = ?
+                    AND owner_id = ? AND origin = 'auto'""",
+                    (subject.org_id, subject.user_id)).fetchall():
+                current = sources(row["source_conversation_ids"], row["source_conversation_id"])
+                if conversation_id not in current:
+                    continue
+                remaining = remove_source(current, conversation_id)
+                if remaining:
+                    self._db.execute("""UPDATE memory_scoped_fact SET source_conversation_id = ?,
+                        source_conversation_ids = ? WHERE org_id = ? AND owner_id = ?
+                        AND id = ? AND origin = 'auto'""",
+                        (remaining[-1], json.dumps(remaining), subject.org_id,
+                         subject.user_id, row["id"]))
+                else:
+                    self._db.execute("""DELETE FROM memory_scoped_fact WHERE org_id = ?
+                        AND owner_id = ? AND id = ? AND origin = 'auto'""",
+                        (subject.org_id, subject.user_id, row["id"]))
+            self._db.execute("""DELETE FROM memory_episode WHERE org_id = ? AND owner_id = ?
+                AND source_conversation_id = ?""", params)
+
+    def list_episodes_for(self, subject: Subject) -> list[dict]:
+        now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+        with self._lock:
+            rows = self._db.execute("""SELECT id, scope_key, value, source_conversation_id,
+                created_at, updated_at, expires_at FROM memory_episode
+                WHERE org_id = ? AND owner_id = ? AND expires_at > ?
+                ORDER BY updated_at DESC LIMIT ?""",
+                (subject.org_id, subject.user_id, now, MAX_EPISODES_PER_OWNER)).fetchall()
+        return [dict(row) for row in rows]
+
+    def upsert_episode_auto(self, subject: Subject, value: str, conversation_id: str,
+                            source_text: str, *, job_lease: tuple[str, str] | None = None) -> dict | None:
+        if not durable_episode_candidate(value, source_text) or not job_lease:
+            return None
+        value = value.strip()
+        now = datetime.now(timezone.utc)
+        timestamp = now.isoformat(timespec="microseconds")
+        expires = (now + timedelta(days=EPISODE_LIFETIME_DAYS)).isoformat(timespec="microseconds")
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            job = self._db.execute("""SELECT 1 FROM memory_suggestion_jobs
+                WHERE id = ? AND org_id = ? AND owner_id = ? AND source_conversation_id = ?
+                  AND question = ? AND status = 'running' AND lease_token = ? AND lease_until > ?""",
+                (job_lease[0], subject.org_id, subject.user_id, conversation_id,
+                 source_text, job_lease[1], timestamp)).fetchone()
+            if not job or not self.auto_suggest_enabled(subject):
+                return None
+            identifier = episode_id(value)
+            if self._db.execute("""SELECT 1 FROM memory_suppression WHERE org_id = ?
+                AND owner_id = ? AND fingerprint = ?""", (subject.org_id, subject.user_id,
+                    self._fingerprint("episode", value))).fetchone():
+                return None
+            self._db.execute("""DELETE FROM memory_episode WHERE org_id = ? AND owner_id = ?
+                AND expires_at <= ?""", (subject.org_id, subject.user_id, timestamp))
+            existing = self._db.execute("""SELECT 1 FROM memory_episode WHERE org_id = ?
+                AND owner_id = ? AND id = ?""", (subject.org_id, subject.user_id, identifier)).fetchone()
+            if not existing and self._db.execute("""SELECT count(*) FROM memory_episode
+                WHERE org_id = ? AND owner_id = ?""", (subject.org_id, subject.user_id)).fetchone()[0] >= MAX_EPISODES_PER_OWNER:
+                return None
+            self._db.execute("""INSERT INTO memory_episode (id, org_id, owner_id, scope_key,
+                value, source_conversation_id, created_at, updated_at, expires_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (org_id, owner_id, id) DO NOTHING""",
+                (identifier, subject.org_id, subject.user_id, memory_scope(value), value,
+                 conversation_id, timestamp, timestamp, expires))
+            row = self._db.execute("""SELECT id, scope_key, value, source_conversation_id,
+                created_at, updated_at, expires_at FROM memory_episode
+                WHERE org_id = ? AND owner_id = ? AND id = ?""",
+                (subject.org_id, subject.user_id, identifier)).fetchone()
+        return dict(row) if row else None
+
+    def delete_episode(self, subject: Subject, identifier: str) -> bool:
+        with self._lock, self._db:
+            row = self._db.execute("""SELECT value FROM memory_episode WHERE org_id = ?
+                AND owner_id = ? AND id = ?""", (subject.org_id, subject.user_id, identifier)).fetchone()
+            if not row:
+                return False
+            self._db.execute("INSERT OR IGNORE INTO memory_suppression VALUES (?, ?, ?)",
+                             (subject.org_id, subject.user_id, self._fingerprint("episode", row["value"])))
+            self._db.execute("DELETE FROM memory_episode WHERE org_id = ? AND owner_id = ? AND id = ?",
+                             (subject.org_id, subject.user_id, identifier))
+            return True
 
     def propose(self, subject: Subject, kind: str, value: str, conversation_id: str,
                 source_text: str, *, job_lease: tuple[str, str] | None = None) -> None:
@@ -315,6 +481,10 @@ class UserMemoryRepository:
                 return
             if self._db.execute("""SELECT 1 FROM user_memories WHERE org_id = ? AND owner_id = ?
                 AND kind = ? AND value = ?""", (subject.org_id, subject.user_id, kind, value)).fetchone():
+                return
+            if kind in SCOPED_KINDS and self._db.execute("""SELECT 1 FROM memory_scoped_fact
+                WHERE org_id = ? AND owner_id = ? AND id = ?""",
+                (subject.org_id, subject.user_id, scoped_memory_id(kind, value))).fetchone():
                 return
             if self._db.execute("""SELECT 1 FROM memory_suppression WHERE org_id = ?
                 AND owner_id = ? AND fingerprint = ?""", (subject.org_id, subject.user_id,
@@ -360,29 +530,57 @@ class UserMemoryRepository:
         now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
         with self._lock:
             rows = self._db.execute("""SELECT kind, value, created_at, updated_at,
-                origin, source_conversation_id, expires_at
+                origin, source_conversation_id, source_conversation_ids, expires_at
                 FROM user_memories WHERE org_id = ? AND owner_id = ?
                 AND (expires_at IS NULL OR expires_at > ?) ORDER BY kind""",
                 (subject.org_id, subject.user_id, now)).fetchall()
-        return [dict(row) for row in rows]
+            scoped = self._db.execute("""SELECT id, kind, scope_key, value,
+                evidence_status, created_at, updated_at, origin,
+                source_conversation_id, source_conversation_ids, expires_at FROM memory_scoped_fact
+                WHERE org_id = ? AND owner_id = ? AND lifecycle_state = 'active'
+                AND (expires_at IS NULL OR expires_at > ?)
+                ORDER BY kind, updated_at DESC LIMIT 40""",
+                (subject.org_id, subject.user_id, now)).fetchall()
+        return [{**dict(row), "source_conversation_ids": list(sources(
+                    row["source_conversation_ids"], row["source_conversation_id"]
+                    if row["origin"] == "auto" else None))}
+                for row in (*rows, *scoped)]
+
+    def list_superseded_for(self, subject: Subject) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute("""SELECT id, kind, scope_key, value,
+                evidence_status, origin, source_conversation_id, created_at,
+                updated_at, expires_at, lifecycle_state, superseded_by, invalidated_at,
+                source_conversation_ids
+                FROM memory_scoped_fact WHERE org_id = ? AND owner_id = ?
+                AND lifecycle_state = 'superseded' ORDER BY updated_at DESC LIMIT 40""",
+                (subject.org_id, subject.user_id)).fetchall()
+        return [{**dict(row), "source_conversation_ids": list(sources(
+                    row["source_conversation_ids"], row["source_conversation_id"]
+                    if row["origin"] == "auto" else None))} for row in rows]
 
     def upsert_auto(self, subject: Subject, kind: str, value: str,
                     conversation_id: str, source_text: str,
                     *, job_lease: tuple[str, str] | None = None) -> dict | None:
         """Save a validated user quote; never silently replace a manually edited memory."""
-        from app.api.memory_suggestions import eligible_auto_memory_text
+        from app.api.memory_suggestions import durable_memory_candidate
 
         if (kind not in MEMORY_KINDS or not isinstance(value, str) or not value.strip()
                 or len(value) > 160 or value not in source_text
-                or not eligible_auto_memory_text(source_text)
+                or not durable_memory_candidate(kind, value, source_text)
                 or any(ord(char) < 32 or ord(char) == 127 for char in value)):
             return None
         value = value.strip()
         now = datetime.now(timezone.utc)
         now_text = now.isoformat(timespec="microseconds")
         lifetime = {"role": timedelta(days=180), "task": timedelta(days=30),
-                    "answer_preference": timedelta(days=365)}[kind]
+                    "answer_preference": timedelta(days=365),
+                    "project_decision": timedelta(days=180),
+                    "work_rule": timedelta(days=180)}[kind]
         expires_at = (now + lifetime).isoformat(timespec="microseconds")
+        if kind in SCOPED_KINDS:
+            return self._upsert_auto_scoped(subject, kind, value, conversation_id,
+                                            source_text, now_text, expires_at, job_lease)
         with self._lock, self._db:
             if job_lease:
                 self._db.execute("BEGIN IMMEDIATE")
@@ -394,7 +592,8 @@ class UserMemoryRepository:
                 AND owner_id = ? AND fingerprint = ?""", (subject.org_id, subject.user_id,
                 self._fingerprint(kind, value))).fetchone():
                 return None
-            existing = self._db.execute("""SELECT origin, value FROM user_memories
+            existing = self._db.execute("""SELECT origin, value, source_conversation_id,
+                source_conversation_ids FROM user_memories
                 WHERE org_id = ? AND owner_id = ? AND kind = ?""",
                 (subject.org_id, subject.user_id, kind)).fetchone()
             if existing and existing["origin"] == "manual":
@@ -404,19 +603,109 @@ class UserMemoryRepository:
                     and topic in source_text and _task_continues(source_text)):
                 # A finished phase does not supersede the ongoing overall task.
                 return None
+            chain = (add_source(existing["source_conversation_ids"], conversation_id,
+                                existing["source_conversation_id"])
+                     if existing and existing["value"] == value else (conversation_id,))
             self._db.execute("""INSERT INTO user_memories
                 (org_id, owner_id, kind, value, created_at, updated_at, origin,
-                 source_conversation_id, expires_at) VALUES (?, ?, ?, ?, ?, ?, 'auto', ?, ?)
+                 source_conversation_id, source_conversation_ids, expires_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'auto', ?, ?, ?)
                 ON CONFLICT (org_id, owner_id, kind) DO UPDATE SET
                 value = excluded.value, updated_at = excluded.updated_at,
                 origin = 'auto', source_conversation_id = excluded.source_conversation_id,
+                source_conversation_ids = excluded.source_conversation_ids,
                 expires_at = excluded.expires_at""",
                 (subject.org_id, subject.user_id, kind, value, now_text, now_text,
-                 conversation_id, expires_at))
+                 conversation_id, json.dumps(chain), expires_at))
             row = self._db.execute("""SELECT kind, value, created_at, updated_at
                 FROM user_memories WHERE org_id = ? AND owner_id = ? AND kind = ?""",
                 (subject.org_id, subject.user_id, kind)).fetchone()
         return dict(row)
+
+    def _upsert_auto_scoped(self, subject: Subject, kind: str, value: str,
+                            conversation_id: str, source_text: str,
+                            now: str, expires_at: str,
+                            job_lease: tuple[str, str] | None) -> dict | None:
+        fact_id = scoped_memory_id(kind, value)
+        with self._lock, self._db:
+            job_created_at = now
+            if job_lease:
+                self._db.execute("BEGIN IMMEDIATE")
+                job = self._db.execute("""SELECT created_at FROM memory_suggestion_jobs
+                    WHERE id = ? AND org_id = ? AND owner_id = ?
+                      AND source_conversation_id = ? AND question = ?
+                      AND status = 'running' AND lease_token = ? AND lease_until > ?""",
+                    (job_lease[0], subject.org_id, subject.user_id,
+                     conversation_id, source_text, job_lease[1], now)).fetchone()
+                if job is None:
+                    return None
+                job_created_at = job["created_at"]
+            if not self.auto_suggest_enabled(subject):
+                return None
+            if self._db.execute("""SELECT 1 FROM memory_suppression WHERE org_id = ?
+                AND owner_id = ? AND fingerprint = ?""", (subject.org_id, subject.user_id,
+                    self._fingerprint(kind, value))).fetchone():
+                return None
+            existing = self._db.execute("""SELECT origin, lifecycle_state,
+                source_conversation_id, source_conversation_ids FROM memory_scoped_fact
+                WHERE org_id = ? AND owner_id = ? AND id = ?""",
+                (subject.org_id, subject.user_id, fact_id)).fetchone()
+            if existing and (existing["origin"] == "manual"
+                             or existing["lifecycle_state"] != "active"):
+                return None
+            old_facts = [dict(row) for row in self._db.execute("""SELECT id, kind,
+                scope_key, value, origin, updated_at FROM memory_scoped_fact
+                WHERE org_id = ? AND owner_id = ? AND kind = 'project_decision'
+                  AND lifecycle_state = 'active'
+                  AND (expires_at IS NULL OR expires_at > ?)""",
+                (subject.org_id, subject.user_id, now)).fetchall()] if kind == "project_decision" else []
+            named_replacements = set(explicitly_replaced_auto_ids(value, old_facts))
+            if any(old["id"] in named_replacements and
+                   (old["updated_at"] >= job_created_at if job_lease
+                    else old["updated_at"] > job_created_at)
+                   for old in old_facts):
+                return None
+            replacements = {old["id"] for old in old_facts if old["id"] in named_replacements
+                            and (old["updated_at"] < job_created_at if job_lease
+                                 else old["updated_at"] <= job_created_at)}
+            if not existing and self._db.execute("""SELECT COUNT(*) FROM memory_scoped_fact
+                WHERE org_id = ? AND owner_id = ? AND kind = ?
+                AND lifecycle_state = 'active'""",
+                (subject.org_id, subject.user_id, kind)).fetchone()[0] - len(replacements) >= MAX_SCOPED_FACTS_PER_KIND:
+                return None
+            chain = add_source(existing["source_conversation_ids"], conversation_id,
+                               existing["source_conversation_id"]) if existing else (conversation_id,)
+            self._db.execute("""INSERT INTO memory_scoped_fact
+                (id, org_id, owner_id, kind, scope_key, value, evidence_status, origin,
+                 source_conversation_id, source_conversation_ids,
+                 created_at, updated_at, expires_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'user_stated', 'auto', ?, ?, ?, ?, ?)
+                ON CONFLICT (org_id, owner_id, id) DO UPDATE SET
+                source_conversation_id = excluded.source_conversation_id,
+                source_conversation_ids = excluded.source_conversation_ids,
+                updated_at = excluded.updated_at, expires_at = excluded.expires_at,
+                lifecycle_state = 'active', superseded_by = NULL, invalidated_at = NULL
+                WHERE memory_scoped_fact.origin = 'auto'
+                  AND memory_scoped_fact.lifecycle_state = 'active'""",
+                (fact_id, subject.org_id, subject.user_id, kind, memory_scope(value), value,
+                 conversation_id, json.dumps(chain), now, now, expires_at))
+            row = self._db.execute("""SELECT id, kind, scope_key, value, evidence_status,
+                origin, source_conversation_id, created_at, updated_at, expires_at
+                FROM memory_scoped_fact WHERE org_id = ? AND owner_id = ? AND id = ?""",
+                (subject.org_id, subject.user_id, fact_id)).fetchone()
+            if row is not None:
+                for old in old_facts:
+                    if old["id"] not in replacements:
+                        continue
+                    self._db.execute("""INSERT OR IGNORE INTO memory_suppression
+                        (org_id, owner_id, fingerprint) VALUES (?, ?, ?)""",
+                        (subject.org_id, subject.user_id,
+                         self._fingerprint(kind, old["value"])))
+                    self._db.execute("""UPDATE memory_scoped_fact SET lifecycle_state = 'superseded',
+                        superseded_by = ?, invalidated_at = ? WHERE org_id = ? AND owner_id = ?
+                        AND id = ? AND origin = 'auto' AND lifecycle_state = 'active'""",
+                        (fact_id, now, subject.org_id, subject.user_id, old["id"]))
+        return dict(row) if row else None
 
     def forget_auto_from_context(self, subject: Subject, kind: str,
                                  conversation_id: str, context: tuple[str, ...],
@@ -504,6 +793,8 @@ class UserMemoryRepository:
             return deleted.rowcount == 1
 
     def upsert(self, subject: Subject, kind: str, value: str) -> dict:
+        if kind in SCOPED_KINDS:
+            return self._upsert_scoped(subject, kind, value)
         now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
         with self._lock, self._db:
             self._db.execute("""INSERT INTO user_memories
@@ -512,6 +803,7 @@ class UserMemoryRepository:
                 ON CONFLICT (org_id, owner_id, kind) DO UPDATE SET
                     value = excluded.value, updated_at = excluded.updated_at,
                     origin = 'manual', source_conversation_id = NULL,
+                    source_conversation_ids = '[]',
                     expires_at = NULL""",
                 (subject.org_id, subject.user_id, kind, value, now, now))
             row = self._db.execute("""SELECT kind, value, created_at, updated_at,
@@ -520,8 +812,49 @@ class UserMemoryRepository:
                 (subject.org_id, subject.user_id, kind)).fetchone()
         return dict(row)
 
+    def _upsert_scoped(self, subject: Subject, kind: str, value: str) -> dict:
+        value = value.strip()
+        if not value or len(value) > 160:
+            raise ValueError("INVALID_MEMORY_FACT")
+        now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+        fact_id = scoped_memory_id(kind, value)
+        with self._lock, self._db:
+            existing = self._db.execute("""SELECT lifecycle_state FROM memory_scoped_fact WHERE
+                org_id = ? AND owner_id = ? AND id = ?""",
+                (subject.org_id, subject.user_id, fact_id)).fetchone()
+            if (not existing or existing["lifecycle_state"] != "active") and self._db.execute("""SELECT COUNT(*) FROM memory_scoped_fact
+                WHERE org_id = ? AND owner_id = ? AND kind = ?
+                AND lifecycle_state = 'active'""",
+                (subject.org_id, subject.user_id, kind)).fetchone()[0] >= MAX_SCOPED_FACTS_PER_KIND:
+                raise ValueError("MEMORY_SCOPE_LIMIT")
+            self._db.execute("""INSERT INTO memory_scoped_fact
+                (id, org_id, owner_id, kind, scope_key, value, evidence_status, origin,
+                 created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'manual_confirmed',
+                 'manual', ?, ?) ON CONFLICT (org_id, owner_id, id) DO UPDATE SET
+                 evidence_status = 'manual_confirmed', origin = 'manual',
+                 source_conversation_id = NULL, source_conversation_ids = '[]',
+                 expires_at = NULL,
+                 lifecycle_state = 'active', superseded_by = NULL, invalidated_at = NULL,
+                 updated_at = excluded.updated_at""",
+                (fact_id, subject.org_id, subject.user_id, kind, memory_scope(value), value,
+                 now, now))
+            row = self._db.execute("""SELECT id, kind, scope_key, value, evidence_status,
+                origin, source_conversation_id, created_at, updated_at, expires_at
+                FROM memory_scoped_fact WHERE org_id = ? AND owner_id = ? AND id = ?""",
+                (subject.org_id, subject.user_id, fact_id)).fetchone()
+        return dict(row)
+
     def delete(self, subject: Subject, kind: str) -> None:
         with self._lock, self._db:
+            if kind in SCOPED_KINDS:
+                for row in self._db.execute("""SELECT value FROM memory_scoped_fact
+                    WHERE org_id = ? AND owner_id = ? AND kind = ?""",
+                    (subject.org_id, subject.user_id, kind)):
+                    self._db.execute("INSERT OR IGNORE INTO memory_suppression VALUES (?, ?, ?)",
+                                     (subject.org_id, subject.user_id,
+                                      self._fingerprint(kind, row["value"])))
+                self._db.execute("""DELETE FROM memory_scoped_fact WHERE org_id = ?
+                    AND owner_id = ? AND kind = ?""", (subject.org_id, subject.user_id, kind))
             row = self._db.execute("""SELECT value FROM user_memories WHERE org_id = ?
                 AND owner_id = ? AND kind = ?""", (subject.org_id, subject.user_id, kind)).fetchone()
             if row:
@@ -530,6 +863,23 @@ class UserMemoryRepository:
                                   self._fingerprint(kind, row["value"])))
             self._db.execute("DELETE FROM user_memories WHERE org_id = ? AND owner_id = ? AND kind = ?",
                              (subject.org_id, subject.user_id, kind))
+
+    def delete_scoped(self, subject: Subject, kind: str, fact_id: str) -> bool:
+        if kind not in SCOPED_KINDS:
+            return False
+        with self._lock, self._db:
+            row = self._db.execute("""SELECT value FROM memory_scoped_fact WHERE
+                org_id = ? AND owner_id = ? AND kind = ? AND id = ?""",
+                (subject.org_id, subject.user_id, kind, fact_id)).fetchone()
+            if row is None:
+                return False
+            self._db.execute("INSERT OR IGNORE INTO memory_suppression VALUES (?, ?, ?)",
+                             (subject.org_id, subject.user_id,
+                              self._fingerprint(kind, row["value"])))
+            self._db.execute("""DELETE FROM memory_scoped_fact WHERE org_id = ? AND
+                owner_id = ? AND kind = ? AND id = ?""",
+                (subject.org_id, subject.user_id, kind, fact_id))
+        return True
 
     def close(self) -> None:
         self._db.close()

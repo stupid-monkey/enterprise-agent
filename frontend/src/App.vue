@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
-  ArrowDownToLine, ArrowRight, ArrowUp, Bell, BookOpenText, Check,
+  ArrowDownToLine, ArrowRight, ArrowUp, ArrowUpRight, Bell, BookOpenText, Check,
   ChevronDown, ChevronLeft, ChevronRight, Clock3, FileCheck2,
-  Eye, EyeOff, FilePlus2, FileText, Files, ImagePlus, LayoutList, LockKeyhole,
-  LoaderCircle, Menu, MessageSquareText, MoreHorizontal, Plus, Presentation, Search,
+  Eye, FilePlus2, FileText, Files, ImagePlus, LayoutList, LockKeyhole,
+  LoaderCircle, Menu, MessageSquareText, MoreHorizontal, Plus, Presentation, Search, Maximize2, Minimize2,
   ShieldCheck, SlidersHorizontal, Sparkles, Trash2, Upload, Users, X, LogOut
 } from 'lucide-vue-next'
 import { answerQuestion, initialDocuments, initialTasks, type LibraryDocument, type View, type WorkTask } from './data'
-import { AnswerStreamError, clearToken, collaborateArtifact, composeAndRunFromQuestion, confirmArtifact, confirmArtifactEdit, createArtifact, deleteConversation, downloadArtifact, downloadDocumentOriginal, generateSlideVisuals, getArtifact, getCapabilities, getCollaborationRun, getConversation, getCurrentUser, getDocument, getDocumentPreview, getSlideVisualImage, getWorkflowConversation, listArtifacts, listAuditEvents, listConversations, listDocuments, listPendingDocuments, listPendingVersions, login, logout, previewArtifact, publishDocument, publishDocumentVersion, reflectArtifact, reviewArtifact, saveArtifactNotes, savedToken, streamConversationAnswer, suggestSlideOutline, uploadDocument, uploadDocumentVersion, type Artifact, type AuditEvent, type Citation, type Clarification, type CollaborationRun, type ComparisonReview, type ConversationSummary, type CurrentUser, type DocumentPreview, type EditProposal, type PendingDocument, type PendingVersion } from './auth'
+import { AnswerStreamError, clearToken, collaborateArtifact, composeAndRunFromQuestion, confirmArtifact, confirmArtifactEdit, createArtifact, deleteConversation, downloadArtifact, downloadDocumentOriginal, generateSlideVisuals, getArtifact, getCapabilities, getCollaborationRun, getConversation, getCurrentUser, getDocument, getDocumentPreview, getSlideVisualImage, getWorkflowConversation, listArtifacts, listAuditEvents, listConversations, listDocuments, listPendingDocuments, listPendingVersions, login, logout, previewArtifact, publishDocument, publishDocumentVersion, reflectArtifact, reviewArtifact, saveArtifactNotes, savedToken, sessionExpiredEvent, streamConversationAnswer, uploadDocument, uploadDocumentVersion, type Artifact, type AuditEvent, type Citation, type Clarification, type CollaborationRun, type ComparisonReview, type ConversationSummary, type CurrentUser, type DocumentPreview, type EditProposal, type PendingDocument, type PendingVersion } from './auth'
 import AgentCollaborationTimeline from './AgentCollaborationTimeline.vue'
 import DepartmentMeeting from './DepartmentMeeting.vue'
 import ListPager from './ListPager.vue'
+import LoginScreen from './LoginScreen.vue'
+import TasksPage from './TasksPage.vue'
 import { renderGeneralAnswer } from './answerMarkdown'
 import { documentActions } from './documentActions'
 
@@ -88,6 +90,11 @@ async function reconcileConversationsOnFocus() {
 }
 function onConversationFocus() { void reconcileConversationsOnFocus() }
 function onConversationVisibility() { if (!document.hidden) void reconcileConversationsOnFocus() }
+function onSessionExpired() {
+  if (sessionState.value !== 'ready' && sessionState.value !== 'loading') return
+  resetSession()
+  loginError.value = '登录已失效，请重新登录'
+}
 onMounted(() => {
   if (typeof BroadcastChannel !== 'undefined') {
     conversationSyncChannel = new BroadcastChannel(conversationSyncChannelName)
@@ -95,12 +102,14 @@ onMounted(() => {
   }
   window.addEventListener('storage', onConversationStorage)
   window.addEventListener('focus', onConversationFocus)
+  window.addEventListener(sessionExpiredEvent, onSessionExpired)
   document.addEventListener('visibilitychange', onConversationVisibility)
 })
 onUnmounted(() => {
   conversationSyncChannel?.close()
   window.removeEventListener('storage', onConversationStorage)
   window.removeEventListener('focus', onConversationFocus)
+  window.removeEventListener(sessionExpiredEvent, onSessionExpired)
   document.removeEventListener('visibilitychange', onConversationVisibility)
 })
 const username = ref('')
@@ -131,6 +140,7 @@ onMounted(async () => {
 })
 
 async function submitLogin() {
+  if (loginBusy.value) return
   loginError.value = ''
   loginBusy.value = true
   try {
@@ -138,6 +148,8 @@ async function submitLogin() {
     password.value = ''
     showPassword.value = false
     sessionState.value = 'ready'
+    focusEntry.value = true
+    navigate('assistant')
     messages.value = []
     void refreshDocuments()
     void refreshWorkspace()
@@ -151,21 +163,43 @@ async function submitLogin() {
   }
 }
 
-async function signOut() {
+function resetSession() {
   conversationSyncSequence++
   pendingConversationSync = null
   questionBusy.value = false
   conversationLoadSequence++
   conversationLoading.value = false
   answerAbort?.abort()
+  answerAbort = null
   clearPendingAnswer()
-  if (sessionState.value === 'ready') await logout()
+  clearToken()
   currentUser.value = null
+  password.value = ''
   showPassword.value = false
   sessionState.value = 'login'
+  focusEntry.value = true
+  question.value = ''
+  toast.value = ''
   docs.value = []
+  docSources.value = []
+  preparedQuestion.value = null
+  reviewEdits.value = []
+  docNoteEdits.value = []
+  slideNoteEdits.value = []
+  outline.value = []
+  draftReady.value = false
+  slideReady.value = false
+  draftTitle.value = '差旅报销流程说明'
+  draftGoal.value = '梳理申请、审批、财务审核及到账时间，面向新员工阅读。'
+  comparisonTopics.value = '适用范围\n审批流程\n时间与条件'
+  slideOutline.value = []
+  selectedFile.value = null
+  versionFile.value = null
+  uploadOpen.value = false
+  uploadName.value = ''
   editingArtifactId.value = null
   editingSourceId.value = null
+  selectedSourceIds.value = []
   closeEditPreview()
   selectedDoc.value = null
   messages.value = []
@@ -184,15 +218,23 @@ async function signOut() {
   slideArtifact.value = null
   collaborationRuns.value = {}
   mobileNavOpen.value = false
+  navigate('assistant')
+}
+
+function signOut() {
+  if (sessionState.value === 'ready') void logout()
+  resetSession()
+  loginError.value = ''
 }
 
 function enterDemo() {
   currentUser.value = null
   sessionState.value = 'demo'
+  focusEntry.value = true
+  navigate('assistant')
   docs.value = [...initialDocuments]
   tasks.value = [...initialTasks]
   docSources.value = [1, 2]
-  slideSources.value = [3, 4]
   messages.value = [
     { role: 'user', text: '出差报销需要哪些审批？' },
     { role: 'assistant', ...answerQuestion('出差报销需要哪些审批？', initialDocuments) }
@@ -203,8 +245,7 @@ type NavItem = { id: View; label: string; icon: typeof MessageSquareText }
 const navMain: NavItem[] = [
   { id: 'assistant', label: '智能问答', icon: MessageSquareText },
   { id: 'library', label: '知识库', icon: BookOpenText },
-  { id: 'documents', label: '部门会议室', icon: Users },
-  { id: 'slides', label: '演示文稿', icon: Presentation }
+  { id: 'documents', label: '部门会议室', icon: Users }
 ]
 const navManage: NavItem[] = [
   { id: 'tasks', label: '我的任务', icon: LayoutList },
@@ -212,10 +253,11 @@ const navManage: NavItem[] = [
 ]
 const labels: Record<View, string> = { assistant: '智能问答', library: '知识库', documents: '部门会议室', doc_editor: '文档草稿', slides: '演示文稿', tasks: '我的任务', access: '权限概览' }
 const initialHash = location.hash.slice(1) as View
-const currentView = ref<View>(initialHash in labels ? initialHash : 'assistant')
+const currentView = ref<View>(initialHash in labels && initialHash !== 'slides' ? initialHash : 'assistant')
+if (initialHash === 'slides') history.replaceState(null, '', '#assistant')
+const focusEntry = ref(true)
 const mobileNavOpen = ref(false)
-const chatHistoryOpen = ref(true)
-const sidebarWidth = ref(238)
+const sidebarWidth = ref(240)
 const sidebarResizing = ref(false)
 const sidebarStorageKey = 'enterprise-agent-sidebar-width'
 function clampSidebarWidth(width: number) {
@@ -223,7 +265,7 @@ function clampSidebarWidth(width: number) {
 }
 try {
   const savedWidth = Number(localStorage.getItem(sidebarStorageKey))
-  if (savedWidth >= 190 && savedWidth <= 420) sidebarWidth.value = savedWidth
+  if (savedWidth >= 230 && savedWidth <= 420) sidebarWidth.value = savedWidth
 } catch { /* Local storage may be unavailable in private browsing. */ }
 function setSidebarWidth(width: number) {
   sidebarWidth.value = clampSidebarWidth(width)
@@ -290,8 +332,9 @@ watch(filteredArtifacts, items => {
 })
 const editingArtifactId = ref<string | null>(null)
 const editingSourceId = ref<string | null>(null)
+const selectedSourceIds = ref<string[]>([])
 const editingArtifact = computed(() => artifacts.value.find(item => item.id === editingArtifactId.value) ?? null)
-const editingSource = computed(() => docs.value.find(item => String(item.id) === editingSourceId.value) ?? null)
+const editingSource = computed(() => docs.value.find(item => String(item.id) === selectedSourceIds.value[0]) ?? null)
 const editableArtifacts = computed(() => artifacts.value.filter(item => item.status === 'pending' && item.source_status === 'current' && item.mode === 'standard'))
 const editMenu = ref<HTMLDetailsElement | null>(null)
 const fileSearchInput = ref<HTMLInputElement | null>(null)
@@ -310,7 +353,7 @@ const editPreviewError = ref('')
 let editPreviewSequence = 0
 const editPreviewSelected = computed(() => editPreviewTarget.value?.kind === 'artifact'
   ? editingArtifactId.value === editPreviewTarget.value.id
-  : !!editPreviewTarget.value && editingSourceId.value === editPreviewTarget.value.id)
+  : !!editPreviewTarget.value && selectedSourceIds.value.includes(editPreviewTarget.value.id))
 function closeEditPreview() {
   editPreviewSequence++
   editPreviewTarget.value = null
@@ -352,12 +395,24 @@ function choosePreviewedFile() {
   closeEditPreview()
 }
 function onEditMenuToggle(event: Event) {
-  if ((event.currentTarget as HTMLDetailsElement).open) requestAnimationFrame(() => fileSearchInput.value?.focus())
-  else fileSearch.value = ''
+  if (!(event.currentTarget as HTMLDetailsElement).open) {
+    fileSearch.value = ''
+    filePickerOpen.value = false
+  }
+}
+const filePickerOpen = ref(false)
+function openFilePicker() {
+  filePickerOpen.value = true
+  void nextTick(() => fileSearchInput.value?.focus())
+}
+function openUploadFromComposer() {
+  if (editMenu.value) editMenu.value.open = false
+  uploadOpen.value = true
 }
 function clearEditTarget() {
   editingArtifactId.value = null
   editingSourceId.value = null
+  selectedSourceIds.value = []
   if (editMenu.value) editMenu.value.open = false
 }
 function selectEditArtifact(id: string) {
@@ -365,16 +420,20 @@ function selectEditArtifact(id: string) {
   else {
     editingArtifactId.value = id
     editingSourceId.value = null
+    selectedSourceIds.value = []
     if (editMenu.value) editMenu.value.open = false
   }
 }
 function selectEditSource(id: string) {
-  if (editingSourceId.value === id) clearEditTarget()
-  else {
-    editingSourceId.value = id
-    editingArtifactId.value = null
-    if (editMenu.value) editMenu.value.open = false
+  if (!selectedSourceIds.value.includes(id) && selectedSourceIds.value.length >= 10) {
+    notify('一次最多选择 10 份文件')
+    return
   }
+  selectedSourceIds.value = selectedSourceIds.value.includes(id)
+    ? selectedSourceIds.value.filter(value => value !== id)
+    : [...selectedSourceIds.value, id].slice(0, 10)
+  editingSourceId.value = selectedSourceIds.value.length === 1 ? selectedSourceIds.value[0] : null
+  editingArtifactId.value = null
 }
 const pendingVersions = ref<PendingVersion[]>([])
 const auditEvents = ref<AuditEvent[]>([])
@@ -426,9 +485,9 @@ async function refreshDocuments() {
     docs.value = visibleDocuments
     const visibleIds = new Set(docs.value.map(document => document.id))
     if (selectedDoc.value && !visibleIds.has(selectedDoc.value.id)) selectedDoc.value = null
-    if (editingSourceId.value && !docs.value.some(doc => String(doc.id) === editingSourceId.value)) editingSourceId.value = null
+    selectedSourceIds.value = selectedSourceIds.value.filter(id => docs.value.some(doc => String(doc.id) === id))
+    editingSourceId.value = selectedSourceIds.value.length === 1 ? selectedSourceIds.value[0] : null
     docSources.value = docSources.value.filter(id => visibleIds.has(id))
-    slideSources.value = slideSources.value.filter(id => visibleIds.has(id))
   } catch (error) {
     if (sessionState.value !== 'ready' || tokenAtStart !== savedToken()) return
     docs.value = []
@@ -538,12 +597,7 @@ function resumeArtifact(item: Artifact, loadRun = true) {
   } else {
     slideArtifact.value = item
     syncNoteEdits(item)
-    slideTitle.value = item.title
-    slideAudience.value = item.goal
-    slideTheme.value = item.theme
-    slideSources.value = [...item.source_ids]
     slideOutline.value = [...item.outline]
-    slideCount.value = item.outline.length
     slideIndex.value = 0
     slideReady.value = true
     navigate('slides')
@@ -570,7 +624,7 @@ function collaborationRetryExhausted(item: Artifact | null): boolean {
 function openTask(task: WorkTask) {
   const saved = artifacts.value.find(item => item.id === task.id)
   if (sessionState.value === 'ready' && saved) resumeArtifact(saved)
-  else navigate(task.type === '演示文稿' ? 'slides' : 'doc_editor')
+  else navigate('assistant')
 }
 
 async function approveDocument(id: string | number) {
@@ -634,7 +688,8 @@ function notify(message: string) {
   toastTimer = setTimeout(() => { toast.value = '' }, 3500)
 }
 function navigate(view: View) {
-  if (view === 'assistant') chatHistoryOpen.value = true
+  if (view === 'slides' && !slideArtifact.value) view = 'assistant'
+  if (view !== 'assistant') focusEntry.value = false
   currentView.value = view
   history.replaceState(null, '', `#${view}`)
   mobileNavOpen.value = false
@@ -642,12 +697,11 @@ function navigate(view: View) {
   if (view === 'access') void refreshAuditEvents()
 }
 function selectMainNav(view: View) {
-  if (view === 'assistant' && currentView.value === 'assistant') chatHistoryOpen.value = !chatHistoryOpen.value
-  else navigate(view)
+  navigate(view)
 }
 window.addEventListener('hashchange', () => {
   const hash = location.hash.slice(1) as View
-  if (hash in labels) currentView.value = hash
+  if (hash in labels) navigate(hash)
 })
 
 const filteredDocs = computed(() => docs.value.filter(doc =>
@@ -687,8 +741,16 @@ function closeScopeMenu(event: PointerEvent) {
 }
 onMounted(() => document.addEventListener('pointerdown', closeScopeMenu))
 onUnmounted(() => document.removeEventListener('pointerdown', closeScopeMenu))
-type RetryRequest = { question: string; area: string | null; mode: 'extract' | 'gpt'; conversationId: string | null; workflowRunId: string | null; target?: { artifact_id: string } | { source_document_id: string } }
-type Message = { role: 'user' | 'assistant'; text?: string; paragraphs?: string[]; citations?: LibraryDocument[]; edit?: EditProposal | null; clarification?: Clarification | null; answerStatus?: string; documentRequested?: boolean; draftError?: string; mode?: 'extract' | 'gpt' | 'general' | 'file_access' | 'artifact_edit' | 'file_answer' | 'demo'; error?: boolean; streaming?: boolean; retry?: RetryRequest }
+type RetryRequest = { question: string; area: string | null; mode: 'extract' | 'gpt'; conversationId: string | null; workflowRunId: string | null; taskRequestId: string; target?: { artifact_id: string } | { source_document_id: string } | { selected_document_ids: string[] } }
+type MessageTarget = { kind: 'document' | 'artifact'; id: string } | { kind: 'documents'; ids: string[] }
+type Message = { role: 'user' | 'assistant'; text?: string; target?: MessageTarget; paragraphs?: string[]; citations?: LibraryDocument[]; edit?: EditProposal | null; clarification?: Clarification | null; answerStatus?: string; documentRequested?: boolean; draftError?: string; createdArtifactId?: string | null; createdArtifactTitle?: string | null; mode?: 'extract' | 'gpt' | 'general' | 'file_access' | 'artifact_edit' | 'file_answer' | 'ppt_draft' | 'demo'; error?: boolean; streaming?: boolean; progressStage?: 'retrieving' | 'answering' | 'comparing' | 'planning' | 'generating' | 'streaming'; progressCompleted?: number; progressTotal?: number; retry?: RetryRequest }
+const answerProgressLabels = { retrieving: '正在检索所选文件', answering: '正在整理文件回答', comparing: '正在归纳文件异同', planning: '正在设计 PPT 结构', generating: '正在生成 PPT 初稿', streaming: '正在输出回答' }
+function answerProgressText(message: Message): string {
+  if (!message.progressStage) return '正在思考'
+  const label = answerProgressLabels[message.progressStage]
+  return message.progressStage === 'answering' && message.progressCompleted !== undefined && message.progressTotal !== undefined
+    ? `${label} ${message.progressCompleted}/${message.progressTotal}` : label
+}
 const messages = ref<Message[]>([])
 const composingAnswerKey = ref<string | null>(null)
 const clarificationIndex = ref<number | null>(null)
@@ -718,6 +780,33 @@ function followLatestMessage() {
 watch(messages, followLatestMessage, { deep: true, flush: 'post' })
 onUnmounted(() => { if (messageScrollFrame) cancelAnimationFrame(messageScrollFrame) })
 const question = ref('')
+const questionInput = ref<HTMLTextAreaElement | null>(null)
+const enterpriseName = computed(() => currentUser.value?.org_id === 'demo-org' || sessionState.value === 'demo'
+  ? '星图科技' : currentUser.value?.org_id || '企业空间')
+watch(question, () => {
+  void nextTick(() => {
+    const input = questionInput.value
+    if (!input) return
+    input.style.height = 'auto'
+    input.style.height = `${Math.min(input.scrollHeight, 180)}px`
+  })
+})
+function prepareQuickAction(action: 'summary' | 'compare' | 'ppt' | 'knowledge') {
+  if (action === 'knowledge') {
+    question.value = '请根据企业知识库回答：'
+  } else {
+    question.value = action === 'summary' ? '请总结所选文件，提炼核心结论和行动项。'
+      : action === 'compare' ? '请对比所选文件的主要内容、差异和冲突。'
+      : '请根据所选文件生成一份项目汇报 PPT 初稿。'
+  }
+  void nextTick(() => {
+    if (action !== 'knowledge' && sessionState.value === 'ready' && !selectedSourceIds.value.length && editMenu.value) {
+      editMenu.value.open = true
+      openFilePicker()
+    }
+    else questionInput.value?.focus()
+  })
+}
 let answerAbort: AbortController | null = null
 function conversationStorageKey(): string | null {
   return currentUser.value ? `enterprise-agent-active:${currentUser.value.org_id}:${currentUser.value.user_id}` : null
@@ -743,7 +832,7 @@ function readPendingAnswer(): RetryRequest | null {
         typeof value.workflowRunId !== 'string' || !value.workflowRunId ||
         (value.area !== null && typeof value.area !== 'string') ||
         (value.conversationId !== null && typeof value.conversationId !== 'string')) return null
-    return value as RetryRequest
+    return { ...value, taskRequestId: value.taskRequestId || crypto.randomUUID() } as RetryRequest
   } catch { return null }
 }
 function citationDocuments(citations: Citation[]): LibraryDocument[] {
@@ -751,6 +840,40 @@ function citationDocuments(citations: Citation[]): LibraryDocument[] {
     const document = docs.value.find(doc => String(doc.id) === citation.document_id)
     return document ? { ...document, page: citation.location, excerpt: citation.excerpt ?? document.excerpt } : null
   }).filter((doc): doc is LibraryDocument => doc !== null)
+}
+function targetFromAnswer(answer: { status: string; target_document_id?: string | null;
+  target_artifact_id?: string | null; target_documents?: { id: string; version: string }[];
+  citations?: Citation[] }, mode: string): MessageTarget | undefined {
+  if (answer.status === 'source_unavailable') return undefined
+  if (answer.target_documents?.length) return { kind: 'documents', ids: answer.target_documents.map(item => item.id) }
+  if (answer.target_document_id) return { kind: 'document', id: answer.target_document_id }
+  if (answer.target_artifact_id) return { kind: 'artifact', id: answer.target_artifact_id }
+  // Older file-answer turns stored their selected file only in the citation.
+  if (mode === 'file_answer' && answer.citations?.length === 1)
+    return { kind: 'document', id: answer.citations[0].document_id }
+  return undefined
+}
+function targetFromRetry(retry: RetryRequest): MessageTarget | undefined {
+  if (retry.target && 'selected_document_ids' in retry.target)
+    return { kind: 'documents', ids: retry.target.selected_document_ids }
+  if (retry.target && 'source_document_id' in retry.target)
+    return { kind: 'document', id: retry.target.source_document_id }
+  if (retry.target && 'artifact_id' in retry.target)
+    return { kind: 'artifact', id: retry.target.artifact_id }
+  return undefined
+}
+function targetLabel(target: MessageTarget): string {
+  if (target.kind === 'documents') return target.ids.map(id =>
+    docs.value.find(item => String(item.id) === id)?.title ?? '所选文件').join('、')
+  return target.kind === 'document'
+    ? docs.value.find(item => String(item.id) === target.id)?.title ?? '所选文件'
+    : artifacts.value.find(item => item.id === target.id)?.title ?? '所选草稿'
+}
+function targetType(target: MessageTarget): string {
+  if (target.kind === 'documents') return `${target.ids.length} 份文件`
+  return target.kind === 'document'
+    ? docs.value.find(item => String(item.id) === target.id)?.type ?? '文件'
+    : artifacts.value.find(item => item.id === target.id)?.kind.toUpperCase() ?? '草稿'
 }
 async function refreshConversations() {
   if (sessionState.value !== 'ready') return
@@ -792,7 +915,8 @@ async function restorePendingAnswer(tokenAtStart: string | null, userAtStart: st
     if (result.conversation_id) {
       if (await openConversation(result.conversation_id, true)) clearPendingAnswer(retry.workflowRunId)
     } else if (retry.conversationId === activeConversationId.value) {
-      messages.value.push({ role: 'user', text: retry.question }, {
+      messages.value.push({ role: 'user', text: retry.question,
+        target: targetFromRetry(retry) }, {
         role: 'assistant', mode: retry.mode, error: true, retry,
         paragraphs: ['回答中断，请重试'], citations: [] })
     } else {
@@ -817,11 +941,14 @@ async function openConversation(id: string, preservePending = false): Promise<bo
     const key = conversationStorageKey()
     if (key) sessionStorage.setItem(key, id)
     messages.value = detail.turns.flatMap(turn => [
-      { role: 'user' as const, text: turn.question },
+      { role: 'user' as const, text: turn.question,
+        target: targetFromAnswer(turn.answer, turn.mode) },
       { role: 'assistant' as const, mode: turn.mode, answerStatus: turn.answer.status, paragraphs: turn.answer.paragraphs,
         citations: citationDocuments(turn.answer.citations), edit: turn.answer.edit, clarification: turn.answer.clarification,
-        documentRequested: turn.answer.document_requested }
+        documentRequested: turn.answer.document_requested, createdArtifactId: turn.answer.created_artifact_id,
+        createdArtifactTitle: turn.answer.created_artifact_title }
     ])
+    focusEntry.value = false
     mobileNavOpen.value = false
     navigate('assistant')
     return true
@@ -843,10 +970,12 @@ async function syncActiveConversation(id: string) {
     if (scope !== conversationScope() || token !== savedToken() || sequence !== conversationSyncSequence ||
         sessionState.value !== 'ready' || questionBusy.value || activeConversationId.value !== id) return
     messages.value = detail.turns.flatMap(turn => [
-      { role: 'user' as const, text: turn.question },
+      { role: 'user' as const, text: turn.question,
+        target: targetFromAnswer(turn.answer, turn.mode) },
       { role: 'assistant' as const, mode: turn.mode, answerStatus: turn.answer.status, paragraphs: turn.answer.paragraphs,
         citations: citationDocuments(turn.answer.citations), edit: turn.answer.edit, clarification: turn.answer.clarification,
-        documentRequested: turn.answer.document_requested }
+        documentRequested: turn.answer.document_requested, createdArtifactId: turn.answer.created_artifact_id,
+        createdArtifactTitle: turn.answer.created_artifact_title }
     ])
   } catch {
     // A concurrent delete is resolved by the next focus refresh or delete event.
@@ -875,7 +1004,13 @@ async function confirmDeleteConversation() {
 async function ask(value = question.value) {
   const trimmed = value.trim()
   if (!trimmed || questionBusy.value || conversationLoading.value) return
-  messages.value.push({ role: 'user', text: trimmed })
+  focusEntry.value = false
+  const messageTarget: MessageTarget | undefined = selectedSourceIds.value.length > 1
+    ? { kind: 'documents', ids: [...selectedSourceIds.value] }
+    : editingSourceId.value ? { kind: 'document', id: editingSourceId.value }
+    : editingArtifactId.value ? { kind: 'artifact', id: editingArtifactId.value } : undefined
+  messages.value.push({ role: 'user', text: trimmed, target: messageTarget })
+  if (editMenu.value) editMenu.value.open = false
   question.value = ''
   if (sessionState.value === 'demo') {
     messages.value.push({ role: 'assistant', mode: 'demo', ...answerQuestion(trimmed, scopedDocs.value) })
@@ -883,9 +1018,11 @@ async function ask(value = question.value) {
   }
   clearPendingAnswer()
   const target = editingArtifactId.value ? { artifact_id: editingArtifactId.value } :
-    editingSourceId.value ? { source_document_id: editingSourceId.value } : undefined
+    selectedSourceIds.value.length > 1 ? { selected_document_ids: [...selectedSourceIds.value] } :
+      editingSourceId.value ? { source_document_id: editingSourceId.value } : undefined
   const retry: RetryRequest = { question: trimmed, area: null,
-    mode: answerMode.value, conversationId: activeConversationId.value, workflowRunId: null, target }
+    mode: answerMode.value, conversationId: activeConversationId.value, workflowRunId: null,
+    taskRequestId: crypto.randomUUID(), target }
   const replyIndex = messages.value.length
   messages.value.push({ role: 'assistant', mode: retry.mode, paragraphs: [''], citations: [], streaming: true, retry })
   await sendAnswer(replyIndex, retry)
@@ -920,23 +1057,30 @@ async function sendAnswer(replyIndex: number, retry: RetryRequest) {
         if (event.type === 'meta') {
           retry.workflowRunId = event.workflow_run_id
           if (retry.workflowRunId) savePendingAnswer(retry)
-          messages.value[replyIndex] = { ...messages.value[replyIndex], mode: event.intent === 'general' ? 'general' : event.intent === 'file_access' ? 'file_access' : event.intent === 'file_answer' ? 'file_answer' : event.intent === 'edit' ? 'artifact_edit' : retry.mode, retry: { ...retry } }
+          if (event.intent === 'general' && messages.value[replyIndex - 1]?.role === 'user')
+            messages.value[replyIndex - 1] = { ...messages.value[replyIndex - 1], target: undefined }
+          messages.value[replyIndex] = { ...messages.value[replyIndex], mode: event.intent === 'general' ? 'general' : event.intent === 'file_access' ? 'file_access' : event.intent === 'file_answer' ? 'file_answer' : event.intent === 'edit' ? 'artifact_edit' : event.intent === 'ppt_draft' ? 'ppt_draft' : retry.mode, retry: { ...retry } }
+        } else if (event.type === 'progress') {
+          messages.value[replyIndex] = { ...messages.value[replyIndex], progressStage: event.stage,
+            progressCompleted: event.completed, progressTotal: event.total }
         } else if (event.type === 'delta') {
           const previous = messages.value[replyIndex]
-          messages.value[replyIndex] = { ...previous, paragraphs: [(previous.paragraphs?.[0] ?? '') + event.text] }
+          messages.value[replyIndex] = { ...previous, progressStage: previous.progressStage ? 'streaming' : undefined,
+            paragraphs: [(previous.paragraphs?.[0] ?? '') + event.text] }
         } else if (event.type === 'done') {
           clearPendingAnswer(retry.workflowRunId)
           activeConversationId.value = event.conversation_id
           const key = conversationStorageKey()
           if (key) sessionStorage.setItem(key, event.conversation_id)
-          messages.value[replyIndex] = { role: 'assistant', mode: event.intent === 'general' ? 'general' : event.intent === 'file_access' ? 'file_access' : event.intent === 'file_answer' ? 'file_answer' : event.intent === 'edit' ? 'artifact_edit' : retry.mode, answerStatus: event.answer.status,
+          messages.value[replyIndex] = { role: 'assistant', mode: event.intent === 'general' ? 'general' : event.intent === 'file_access' ? 'file_access' : event.intent === 'file_answer' ? 'file_answer' : event.intent === 'edit' ? 'artifact_edit' : event.intent === 'ppt_draft' ? 'ppt_draft' : retry.mode, answerStatus: event.answer.status,
             paragraphs: event.answer.paragraphs, citations: citationDocuments(event.answer.citations), edit: event.answer.edit, clarification: event.answer.clarification,
-            documentRequested: event.answer.document_requested }
+            documentRequested: event.answer.document_requested, createdArtifactId: event.answer.created_artifact_id,
+            createdArtifactTitle: event.answer.created_artifact_title }
           if (event.answer.status === 'needs_clarification') openClarification(replyIndex)
-          if (event.intent === 'edit') void refreshWorkspace()
+          if (event.intent === 'edit' || event.intent === 'ppt_draft') void refreshWorkspace()
           publishConversationSync('upsert', event.conversation_id)
         }
-      }, controller.signal, retry.workflowRunId, retry.target)
+      }, controller.signal, retry.workflowRunId, retry.target, retry.taskRequestId)
     if (answerAbort !== controller || sessionState.value !== 'ready' || tokenAtStart !== savedToken()) return
     void refreshConversations()
   } catch (error) {
@@ -959,12 +1103,13 @@ async function sendAnswer(replyIndex: number, retry: RetryRequest) {
     }
   }
 }
-function newChat() { if (questionBusy.value) return; closeClarification(); conversationSyncSequence++; pendingConversationSync = null; clearPendingAnswer(); conversationLoadSequence++; conversationLoading.value = false; activeConversationId.value = null; messages.value = []; question.value = ''; editingArtifactId.value = null; editingSourceId.value = null; const key = conversationStorageKey(); if (key) sessionStorage.setItem(key, 'new') }
+function newChat() { if (questionBusy.value) return; closeClarification(); conversationSyncSequence++; pendingConversationSync = null; clearPendingAnswer(); conversationLoadSequence++; conversationLoading.value = false; activeConversationId.value = null; messages.value = []; question.value = ''; editingArtifactId.value = null; editingSourceId.value = null; selectedSourceIds.value = []; focusEntry.value = true; const key = conversationStorageKey(); if (key) sessionStorage.setItem(key, 'new') }
 function askAbout(doc: LibraryDocument) {
   selectedDoc.value = null
   navigate('assistant')
   editingArtifactId.value = null
   editingSourceId.value = String(doc.id)
+  selectedSourceIds.value = [String(doc.id)]
   void ask(`请概括《${doc.title}》`)
 }
 function onQuestionKeydown(event: KeyboardEvent) {
@@ -1005,45 +1150,27 @@ const draftInputsChanged = computed(() => !!draftArtifact.value && (
   draftArtifact.value.mode !== (docMode.value === '对比' ? 'comparison' : 'standard') ||
   (draftArtifact.value.mode === 'comparison' && draftArtifact.value.outline.join('\n') !== comparisonTopics.value.trim()) ||
   [...draftArtifact.value.source_ids].sort().join('|') !== docSources.value.map(String).sort().join('|')))
-const slideSources = ref<(string | number)[]>([])
-const slideSourceSearch = ref('')
-const slideSourcePage = ref(1)
 const sourcePageSize = 6
 function sourceMatches(doc: LibraryDocument, query: string): boolean {
   return `${doc.title} ${doc.area} ${doc.owner}`.toLowerCase().includes(query.trim().toLowerCase())
 }
 const docSourceChoices = computed(() => docs.value.filter(doc => sourceMatches(doc, docSourceSearch.value)))
-const slideSourceChoices = computed(() => docs.value.filter(doc => sourceMatches(doc, slideSourceSearch.value)))
 const pagedDocSourceChoices = computed(() => docSourceChoices.value.slice(
   (docSourcePage.value - 1) * sourcePageSize, docSourcePage.value * sourcePageSize))
-const pagedSlideSourceChoices = computed(() => slideSourceChoices.value.slice(
-  (slideSourcePage.value - 1) * sourcePageSize, slideSourcePage.value * sourcePageSize))
 watch(docSourceSearch, () => { docSourcePage.value = 1 })
-watch(slideSourceSearch, () => { slideSourcePage.value = 1 })
 watch(docSourceChoices, items => {
   docSourcePage.value = Math.min(docSourcePage.value, Math.max(1, Math.ceil(items.length / sourcePageSize)))
 })
-watch(slideSourceChoices, items => {
-  slideSourcePage.value = Math.min(slideSourcePage.value, Math.max(1, Math.ceil(items.length / sourcePageSize)))
-})
-const slideTitle = ref('产品季度进展汇报')
-const slideAudience = ref('部门例会')
-const slideCount = ref(6)
-const slideTheme = ref<Artifact['theme']>('brief')
 const slideReady = ref(false)
 const slideIndex = ref(0)
-const slideOutline = ref<string[]>(['产品季度进展汇报', '本季度工作概览', '关键能力进展', '客户反馈', '风险与应对', '下阶段计划'])
+const slideOutline = ref<string[]>([])
 const activeSlideTitle = computed(() => slideOutline.value[slideIndex.value] ?? '演示文稿')
 const activeSlideDraft = computed(() => slideArtifact.value?.section_drafts[slideIndex.value])
 const slideEvidenceCurrent = computed(() => slideArtifact.value?.section_drafts.length === slideOutline.value.length &&
   slideArtifact.value.section_drafts.every((section, index) => section.heading === slideOutline.value[index]))
 const slideNotesDirty = computed(() => !!slideArtifact.value && slideEvidenceCurrent.value &&
   slideArtifact.value.section_drafts.some((section, index) => (slideNoteEdits.value[index] ?? '').trim() !== (section.manual_note ?? '')))
-const slideInputsChanged = computed(() => !!slideArtifact.value && (
-  slideArtifact.value.title !== slideTitle.value || slideArtifact.value.goal !== slideAudience.value ||
-  slideArtifact.value.theme !== slideTheme.value || slideArtifact.value.outline.length !== slideCount.value ||
-  [...slideArtifact.value.source_ids].sort().join('|') !== slideSources.value.map(String).sort().join('|')))
-const slidePreviewTheme = computed(() => slideArtifact.value?.theme ?? slideTheme.value)
+const slidePreviewTheme = computed(() => slideArtifact.value?.theme ?? 'brief')
 const slideBrandName = computed(() => slideArtifact.value?.brand_name ??
   (currentUser.value?.org_id === 'demo-org' ? '星图科技' : currentUser.value?.org_id ?? '星图科技'))
 const slidePreviewLayout = computed(() => slideIndex.value === 0 ? 'cover' :
@@ -1054,6 +1181,8 @@ const slidePreviewDark = computed(() => slidePreviewLayout.value === 'closing' |
   (slidePreviewTheme.value === 'strategy' && !slidePreviewReverse.value &&
     ['cover', 'split'].includes(slidePreviewLayout.value)))
 const activeSlideVisual = computed(() => slideArtifact.value?.slide_visuals?.find(visual => visual.page_index === slideIndex.value))
+const activeSlideBullets = computed(() => (activeSlideDraft.value?.ai_text ?? '').split(/\r?\n/)
+  .map(line => line.trim().replace(/^[•*\-]\s*/, '')).filter(Boolean))
 const slideImageBlobUrl = ref('')
 const slidePreviewImage = computed(() => {
   if (activeSlideVisual.value?.source !== 'local' && slideImageBlobUrl.value) return slideImageBlobUrl.value
@@ -1099,12 +1228,23 @@ function prepareDocumentFromAnswer(index: number) {
 
 function availableDocumentActions(index: number) {
   const answer = messages.value[index]
+  if (answer?.mode === 'ppt_draft') return { manual: false, generate: false }
   return documentActions(messages.value[index - 1]?.text, {
     status: answer?.answerStatus,
     paragraphs: answer?.paragraphs,
     citationCount: answer?.citations?.length ?? 0,
     documentRequested: answer?.documentRequested
   })
+}
+
+async function openGeneratedSlides(id: string) {
+  try {
+    const item = await getArtifact(id)
+    if (item.kind !== 'pptx') throw new Error('此草稿不是演示文稿')
+    resumeArtifact(item)
+  } catch (error) {
+    notify(error instanceof Error ? error.message : 'PPT 草稿已不可用')
+  }
 }
 
 async function composeDocumentFromAnswer(index: number) {
@@ -1196,49 +1336,6 @@ async function generateDraft() {
   } catch (error) { draftReady.value = false; notify(error instanceof Error ? error.message : '创建失败') }
   finally { workBusy.value = false }
 }
-async function generateSlides() {
-  if (!slideTitle.value.trim() || !docs.value.some(doc => slideSources.value.includes(doc.id))) return notify('请填写主题并选择可见来源资料')
-  if (sessionState.value === 'demo') { addTask(slideTitle.value, '演示文稿', slideSources.value.length); return }
-  slideArtifact.value = null
-  workBusy.value = true
-  try {
-    const suggested = await suggestSlideOutline(slideSources.value.map(String), slideCount.value)
-    slideOutline.value = suggested.outline
-    slideIndex.value = 0
-    slideReady.value = true
-    if (suggested.outline.length < slideCount.value)
-      notify(`所选资料只有 ${suggested.outline.length} 个有依据的主题；已按实际主题数生成，可增加来源后再创建更多页面`)
-    slideCount.value = suggested.outline.length
-    slideArtifact.value = await createArtifact('pptx', slideTitle.value, slideAudience.value, slideSources.value.map(String), slideOutline.value, slideTheme.value)
-    syncNoteEdits(slideArtifact.value)
-    await refreshWorkspace()
-    if (!collaborationAvailable.value) {
-      try { slideArtifact.value = await generateSlideVisuals(slideArtifact.value.id, slideArtifact.value.draft_token) }
-      catch { /* The evidence draft remains usable without matched photos. */ }
-      notify('资料提纲已生成；AI 服务未配置，当前只能核对来源摘录')
-      return
-    }
-    activeCollaborationId.value = slideArtifact.value.id
-    try {
-      const updated = await collaborateArtifact(slideArtifact.value.id, slideArtifact.value.draft_token, crypto.randomUUID())
-      slideArtifact.value = updated
-      syncNoteEdits(updated)
-      await refreshCollaborationRun(updated)
-      try { slideArtifact.value = await generateSlideVisuals(updated.id, updated.draft_token) }
-      catch { notify('初稿已生成，配图暂不可用；可以稍后重新匹配') }
-      await refreshWorkspace()
-      notify(updated.section_drafts.some(section => section.ai_text)
-        ? 'PPT 初稿已生成，请核对逐页内容与来源后导出'
-        : '已生成资料提纲；部分页面证据不足，请补充内容后导出')
-    } catch (error) {
-      await refreshCollaborationRun(slideArtifact.value)
-      notify(`提纲已保存，但 AI 初稿生成失败：${error instanceof Error ? error.message : '请稍后重试'}`)
-    } finally {
-      activeCollaborationId.value = null
-    }
-  } catch (error) { slideReady.value = false; notify(error instanceof Error ? error.message : '创建失败') }
-  finally { workBusy.value = false }
-}
 async function refreshArtifactEvidence(item: Artifact | null, headings: string[]) {
   if (!item || item.status === 'completed') return
   workBusy.value = true
@@ -1260,7 +1357,7 @@ async function runArtifactCollaboration(item: Artifact | null, requestedId?: str
   if (collaborationRetryExhausted(item))
     return notify('本轮 AI 协作已达重试上限，请重新创建任务')
   if ((item.kind === 'docx' && (docNotesDirty.value || !draftEvidenceCurrent.value || draftInputsChanged.value)) ||
-      (item.kind === 'pptx' && (slideNotesDirty.value || !slideEvidenceCurrent.value || slideInputsChanged.value)))
+      (item.kind === 'pptx' && (slideNotesDirty.value || !slideEvidenceCurrent.value)))
     return notify('请先保存当前改动并更新证据')
   workBusy.value = true
   activeCollaborationId.value = item.id
@@ -1287,7 +1384,7 @@ async function runArtifactCollaboration(item: Artifact | null, requestedId?: str
   finally { activeCollaborationId.value = null; workBusy.value = false }
 }
 async function refreshSlideVisuals(item: Artifact | null) {
-  if (!item || item.status !== 'pending' || !slideEvidenceCurrent.value || slideInputsChanged.value || slideNotesDirty.value) return
+  if (!item || item.status !== 'pending' || !slideEvidenceCurrent.value || slideNotesDirty.value) return
   workBusy.value = true
   try {
     const updated = await generateSlideVisuals(item.id, item.draft_token)
@@ -1303,7 +1400,7 @@ async function runArtifactReflection(item: Artifact | null) {
   if (!item || item.status !== 'pending' || item.mode !== 'standard' || !reflectionAvailable.value) return
   if (!item.section_drafts.some(section => section.ai_text)) return notify('请先运行 AI 协作整理')
   if ((item.kind === 'docx' && (docNotesDirty.value || !draftEvidenceCurrent.value || draftInputsChanged.value)) ||
-      (item.kind === 'pptx' && (slideNotesDirty.value || !slideEvidenceCurrent.value || slideInputsChanged.value)))
+      (item.kind === 'pptx' && (slideNotesDirty.value || !slideEvidenceCurrent.value)))
     return notify('请先保存当前改动并更新证据')
   workBusy.value = true
   try {
@@ -1369,6 +1466,7 @@ function handleFile(event: Event) {
   if (selectedFile.value) uploadName.value = selectedFile.value.name.replace(/\.[^.]+$/, '')
 }
 async function submitUpload() {
+  if (workBusy.value) return
   if (!selectedFile.value || !uploadName.value.trim()) return notify('请选择文件并填写资料名称')
   const ext = selectedFile.value.name.split('.').pop()?.toUpperCase()
   if (sessionState.value === 'ready') {
@@ -1403,48 +1501,40 @@ watch(visibleTasks, items => {
 </script>
 
 <template>
-  <div v-if="sessionState === 'login' || sessionState === 'loading'" class="auth-screen">
-    <div class="auth-brand"><div class="brand-icon">知</div><div><strong>知序</strong><span>企业知识工作台</span></div></div>
-    <form v-if="sessionState === 'login'" class="auth-form" @submit.prevent="submitLogin">
-      <h1>登录工作台</h1>
-      <p>使用本地开发账号</p>
-      <label class="field-label">账号<input v-model="username" autocomplete="username" required /></label>
-      <label class="field-label">密码<span class="password-field"><input v-model="password" :type="showPassword ? 'text' : 'password'" autocomplete="current-password" required /><button type="button" :aria-label="showPassword ? '隐藏密码' : '显示密码'" :aria-pressed="showPassword" :title="showPassword ? '隐藏密码' : '显示密码'" @click="showPassword = !showPassword"><EyeOff v-if="showPassword" :size="17" /><Eye v-else :size="17" /></button></span></label>
-      <div v-if="loginError" class="auth-error" role="alert">{{ loginError }}</div>
-      <button class="button button-primary auth-submit" type="submit" :disabled="loginBusy">{{ loginBusy ? '正在登录' : '登录' }}<ArrowRight :size="16" /></button>
-      <button class="button button-quiet auth-demo" type="button" @click="enterDemo">查看界面演示</button>
-    </form>
-    <div v-else class="auth-loading" role="status">正在检查会话...</div>
-  </div>
-  <div v-else class="app-frame" :class="{ 'assistant-view': currentView === 'assistant', 'resizing-sidebar': sidebarResizing }" :style="{ '--sidebar-width': `${sidebarWidth}px` }">
+  <LoginScreen v-if="sessionState === 'login' || sessionState === 'loading'"
+    v-model:username="username" v-model:password="password" v-model:show-password="showPassword"
+    :loading="sessionState === 'loading'" :busy="loginBusy" :error="loginError"
+    @submit="submitLogin" @demo="enterDemo" />
+  <div v-else class="app-frame" :class="{ 'assistant-view': currentView === 'assistant', 'focus-entry': currentView === 'assistant' && focusEntry, 'resizing-sidebar': sidebarResizing }" :style="{ '--sidebar-width': `${sidebarWidth}px` }">
     <div v-if="mobileNavOpen" class="mobile-scrim" @click="mobileNavOpen = false"></div>
     <aside class="sidebar" :class="{ open: mobileNavOpen }">
       <div class="brand"><div class="brand-icon">知</div><div><strong>知序</strong><span>企业知识工作台</span></div><button class="icon-btn close-nav" aria-label="关闭导航" title="关闭导航" @click="mobileNavOpen = false"><X :size="18" /></button></div>
-      <nav aria-label="主导航">
+      <button class="sidebar-new-chat" type="button" :disabled="questionBusy" @click="navigate('assistant'); newChat()"><Plus :size="17" />新建会话</button>
+      <nav class="sidebar-primary" aria-label="主导航">
         <div class="nav-label">工作空间</div>
-        <template v-for="item in navMain" :key="item.id">
-          <button class="nav-link" :class="{ active: currentView === item.id }" :aria-expanded="item.id === 'assistant' ? currentView === 'assistant' && chatHistoryOpen : undefined" @click="selectMainNav(item.id)"><component :is="item.icon" :size="18" /><span>{{ item.label }}</span><ChevronDown v-if="item.id === 'assistant'" :size="15" class="nav-chevron" :class="{ open: currentView === 'assistant' && chatHistoryOpen }" /></button>
-          <div v-if="item.id === 'assistant' && currentView === 'assistant' && chatHistoryOpen" class="nav-chat-history" role="group" aria-label="最近会话">
-            <span class="nav-subheading">最近会话</span>
-            <div v-if="sessionState === 'ready'" class="conversation-history">
-              <div v-for="conversation in conversations" :key="conversation.id" class="history-row" :class="{ active: activeConversationId === conversation.id }">
-                <button class="history-item" :disabled="questionBusy || conversationDeleteBusy" :title="conversation.title" @click="openConversation(conversation.id)"><MessageSquareText :size="14" /><span>{{ conversation.title }}</span></button>
-                <button class="history-delete" type="button" :disabled="questionBusy || conversationDeleteBusy || conversationLoading" :aria-label="`删除会话：${conversation.title}`" :title="`删除会话：${conversation.title}`" @click="conversationToDelete = conversation"><Trash2 :size="14" /></button>
-              </div>
-              <span v-if="conversations.length === 0" class="history-empty">暂无会话</span>
-            </div>
-            <span v-else class="history-empty">演示会话</span>
+        <button v-for="item in navMain" :key="item.id" class="nav-link" :class="{ active: currentView === item.id }" @click="selectMainNav(item.id)"><component :is="item.icon" :size="18" /><span>{{ item.label }}</span></button>
+      </nav>
+      <section class="nav-chat-history" aria-label="最近会话">
+        <div class="nav-subheading">最近会话</div>
+        <div v-if="sessionState === 'ready'" class="conversation-history">
+          <div v-for="conversation in conversations" :key="conversation.id" class="history-row" :class="{ active: activeConversationId === conversation.id && currentView === 'assistant' }">
+            <button class="history-item" :disabled="questionBusy || conversationDeleteBusy" :title="conversation.title" @click="openConversation(conversation.id)"><span>{{ conversation.title }}</span></button>
+            <button class="history-delete" type="button" :disabled="questionBusy || conversationDeleteBusy || conversationLoading" :aria-label="`删除会话：${conversation.title}`" :title="`删除会话：${conversation.title}`" @click="conversationToDelete = conversation"><Trash2 :size="14" /></button>
           </div>
-        </template>
-        <div class="nav-label nav-label-spaced">管理</div>
+          <span v-if="conversations.length === 0" class="history-empty">暂无会话</span>
+        </div>
+        <span v-else class="history-empty">演示会话</span>
+      </section>
+      <nav class="sidebar-management" aria-label="管理">
+        <div class="nav-label">管理</div>
         <button v-for="item in navManage" :key="item.id" class="nav-link" :class="{ active: currentView === item.id }" @click="navigate(item.id)"><component :is="item.icon" :size="18" /><span>{{ item.label }}</span><span v-if="item.id === 'tasks'" class="nav-counter">{{ tasks.length }}</span></button>
       </nav>
-      <div class="sidebar-foot"><div class="demo-note"><LockKeyhole :size="14" />{{ sessionState === 'demo' ? '界面演示数据' : '本地开发环境' }}</div><div class="profile"><div class="profile-avatar">{{ currentUser?.user_id.slice(0, 1).toUpperCase() ?? '演' }}</div><div><strong>{{ currentUser?.user_id ?? '界面演示' }}</strong><span>{{ currentUser ? `${roleNames[currentUser.role]} · ${currentUser.org_id}` : '未连接企业资料' }}</span></div><button class="icon-btn" :aria-label="currentUser ? '退出登录' : '返回登录'" :title="currentUser ? '退出登录' : '返回登录'" @click="signOut"><LogOut :size="17" /></button></div></div>
+      <div class="sidebar-foot"><div v-if="sessionState === 'demo'" class="demo-note"><LockKeyhole :size="14" />界面演示数据</div><div class="profile"><div class="profile-avatar">{{ currentUser?.user_id.slice(0, 1).toUpperCase() ?? '演' }}</div><div><strong>{{ currentUser?.user_id ?? '界面演示' }}</strong><span>{{ currentUser ? roleNames[currentUser.role] : '未连接企业资料' }}</span></div><button class="icon-btn" :aria-label="currentUser ? '退出登录' : '返回登录'" :title="currentUser ? '退出登录' : '返回登录'" @click="signOut"><LogOut :size="17" /></button></div></div>
       <div class="sidebar-resize-handle" role="separator" aria-label="调整导航宽度" aria-orientation="vertical" :aria-valuenow="sidebarWidth" aria-valuemin="190" aria-valuemax="420" tabindex="0" title="拖动调整导航宽度" @pointerdown="startSidebarResize" @keydown="resizeSidebarByKey"></div>
     </aside>
 
     <div class="main-frame">
-      <header v-if="currentView !== 'assistant'" class="topbar"><div class="crumb"><button class="icon-btn mobile-menu" aria-label="打开导航" title="打开导航" @click="mobileNavOpen = true"><Menu :size="20" /></button><span>企业空间</span><ChevronRight :size="14" /><strong>{{ labels[currentView] }}</strong></div><div class="top-actions"><span v-if="currentView !== 'documents'" class="environment-pill">资料演示</span><button class="icon-btn" aria-label="通知" title="通知" @click="notify('暂无新通知')"><Bell :size="18" /></button><div class="header-avatar">{{ currentUser?.user_id.slice(0, 1).toUpperCase() ?? '演' }}</div></div></header>
+      <header v-if="currentView !== 'assistant'" class="topbar"><div class="crumb"><button class="icon-btn mobile-menu" aria-label="打开导航" title="打开导航" @click="mobileNavOpen = true"><Menu :size="20" /></button><strong class="topbar-company">{{ enterpriseName }}</strong><ChevronRight :size="14" /><strong>{{ labels[currentView] }}</strong></div><div class="top-actions"><span v-if="sessionState === 'demo'" class="environment-pill">界面演示</span><button class="icon-btn" aria-label="通知" title="通知" @click="notify('暂无新通知')"><Bell :size="18" /></button><div class="header-avatar">{{ currentUser?.user_id.slice(0, 1).toUpperCase() ?? '演' }}</div></div></header>
 
       <main>
         <div v-if="currentView === 'library' && sessionState === 'ready'" class="catalog-status" role="status">
@@ -1467,53 +1557,86 @@ watch(visibleTasks, items => {
         </div>
         <section v-if="currentView === 'assistant'" class="page chat-page">
           <div class="chat-shell"><div class="conversation">
-              <div class="conversation-top"><div class="conversation-heading"><button class="icon-btn mobile-menu" aria-label="打开导航" title="打开导航" @click="mobileNavOpen = true"><Menu :size="20" /></button><div class="conversation-workspace" aria-label="当前企业空间：星图科技"><strong>星图科技</strong><span>企业空间</span></div></div><div class="conversation-controls"><button class="button button-quiet new-chat-button" :disabled="questionBusy" @click="newChat"><Plus :size="16" />新建会话</button></div></div>
-              <div ref="messageList" class="message-list">
-                <div v-if="messages.length === 0" class="empty-conversation"><div class="assistant-glyph"><Sparkles :size="23" /></div><h2>从一个问题开始</h2><p>可以直接提问，也可以选择文件后问答或修改。</p><div class="quick-questions"><button @click="ask('出差报销需要哪些审批？')">出差报销流程 <ArrowRight :size="14" /></button><button @click="ask('工作满3年有多少年假？')">年假有多少天 <ArrowRight :size="14" /></button></div></div>
+              <div class="conversation-top">
+                <div class="conversation-heading">
+                  <button class="icon-btn mobile-menu" aria-label="打开导航" title="打开导航" @click="mobileNavOpen = true"><Menu :size="20" /></button>
+                  <div class="conversation-workspace" :aria-label="`当前企业空间：${enterpriseName}，智能问答`"><span>{{ enterpriseName }}</span><ChevronRight :size="14" /><strong>智能问答</strong></div>
+                </div>
+                <div class="conversation-controls">
+                  <span v-if="sessionState === 'demo'" class="environment-pill">界面演示</span>
+                  <button class="button button-quiet focus-toggle" type="button" :aria-pressed="focusEntry" @click="focusEntry = !focusEntry"><Maximize2 v-if="focusEntry" :size="16" /><Minimize2 v-else :size="16" />{{ focusEntry ? '展开工作台' : '聚焦对话' }}</button>
+                  <button class="icon-btn" aria-label="通知" title="通知" @click="notify('暂无新通知')"><Bell :size="18" /></button>
+                  <div class="header-avatar">{{ currentUser?.user_id.slice(0, 1).toUpperCase() ?? '演' }}</div>
+                </div>
+              </div>
+              <div v-if="focusEntry" class="focus-hero"><div class="focus-hero-mark" aria-hidden="true"><Sparkles :size="22" /></div><span class="focus-greeting">你好，{{ currentUser?.user_id || '访客' }}</span><h1>今天，想探索些什么？</h1><p>从企业知识中发现答案，让每一次工作更高效。</p></div>
+              <div ref="messageList" class="message-list" :inert="focusEntry ? true : undefined">
+                <div v-if="messages.length === 0" class="empty-conversation"><div class="assistant-glyph"><Sparkles :size="23" /></div><h2>从一个问题开始</h2><p>可以直接提问，也可以选择文件后问答、修改或生成 PPT。</p><div class="quick-questions"><button @click="ask('出差报销需要哪些审批？')">出差报销流程 <ArrowRight :size="14" /></button><button @click="ask('工作满3年有多少年假？')">年假有多少天 <ArrowRight :size="14" /></button></div></div>
                 <template v-for="(message, index) in messages" :key="index">
-                  <div v-if="message.role === 'user'" class="user-bubble">{{ message.text }}</div>
+                  <div v-if="message.role === 'user'" class="user-message">
+                    <div v-if="message.target" class="user-file-chip" :title="targetLabel(message.target)">
+                      <FileText :size="15" /><span>{{ targetLabel(message.target) }}</span><small>{{ targetType(message.target) }}</small>
+                    </div>
+                    <div class="user-bubble">{{ message.text }}</div>
+                  </div>
                   <div v-else class="assistant-answer"><span class="answer-avatar">知</span><div>
-                    <strong>{{ message.mode === 'artifact_edit' ? '文件修改' : message.mode === 'file_access' ? '文件权限' : message.mode === 'file_answer' ? '所选文件问答' : message.mode === 'general' ? '普通对话' : message.answerStatus === 'needs_clarification' ? '补充条件' : message.answerStatus === 'answered' ? '制度条件问答' : message.mode === 'gpt' ? 'GPT 引句' : message.mode === 'demo' ? '演示资料回答' : '授权资料原文摘录' }}</strong>
+                    <strong>{{ message.mode === 'ppt_draft' ? 'PPT 初稿' : message.mode === 'artifact_edit' ? '文件修改' : message.mode === 'file_access' ? '文件权限' : message.mode === 'file_answer' ? '所选文件问答' : message.mode === 'general' ? '普通对话' : message.answerStatus === 'needs_clarification' ? '补充条件' : message.answerStatus === 'answered' ? '制度条件问答' : message.mode === 'gpt' ? 'GPT 引句' : message.mode === 'demo' ? '演示资料回答' : '授权资料原文摘录' }}</strong>
                     <div v-if="(message.mode === 'general' || message.mode === 'file_access') && !message.error" class="answer-markdown" v-html="renderGeneralAnswer(message.paragraphs)"></div>
                     <template v-else><p v-for="(paragraph, p) in message.paragraphs" :key="p">{{ paragraph }}</p></template>
                     <div v-if="message.edit" class="edit-proposal"><div class="edit-proposal-title"><FileText :size="16" /><strong>{{ message.edit.artifact_title }}</strong><span>{{ message.edit.kind.toUpperCase() }} · {{ message.edit.heading }}</span></div><div class="edit-diff"><div><small>修改前</small><p>{{ message.edit.before_text }}</p></div><div><small>修改后</small><p>{{ message.edit.revised_text }}</p></div></div><p class="edit-evidence">依据原文：{{ message.edit.source_quote }}</p><div class="edit-proposal-actions"><span v-if="message.edit.status === 'applied'">已保存到草稿</span><span v-else-if="message.edit.status === 'stale'">来源已变化，需重新创建草稿</span><span v-else-if="message.edit.status === 'outdated'">草稿已变化，请重新提出修改</span><button v-else class="button button-primary" type="button" :disabled="questionBusy" @click="applyChatEdit(index, message.edit)"><Check :size="14" />确认修改</button><button type="button" class="button button-quiet" @click="artifacts.find(item => item.id === message.edit?.artifact_id) && resumeArtifact(artifacts.find(item => item.id === message.edit?.artifact_id)!)">查看草稿</button></div></div>
+                    <div v-if="message.createdArtifactId" class="chat-slide-card"><div class="chat-slide-card-icon"><Presentation :size="21" /></div><div class="chat-slide-card-copy"><strong>{{ message.createdArtifactTitle || '演示文稿初稿' }}</strong><span>PPTX · 依据所选资料生成 · 待核对</span></div><button class="button button-quiet" type="button" @click="openGeneratedSlides(message.createdArtifactId)">查看与导出 <ArrowRight :size="15" /></button></div>
                     <button v-for="(citation, c) in message.citations" :key="c" class="inline-citation" @click="selectedDoc = citation">[{{ c + 1 }}] {{ citation.title }}</button>
                     <button v-if="sessionState === 'ready' && message.clarification && !message.streaming && !message.error" class="answer-retry clarification-trigger" type="button" :disabled="questionBusy" @click="openClarification(index)">补充{{ message.clarification.field }} <ArrowRight :size="14" /></button>
                     <button v-if="sessionState === 'ready' && !message.streaming && !message.error && availableDocumentActions(index).manual" class="answer-retry" type="button" @click="prepareDocumentFromAnswer(index)"><FilePlus2 :size="14" />手动整理文档</button><button v-if="sessionState === 'ready' && collaborationAvailable && activeConversationId && !message.streaming && !message.error && availableDocumentActions(index).generate" class="answer-retry" type="button" :disabled="workBusy" :title="composingAnswerKey === `answer-doc-${activeConversationId}-${Math.floor(index / 2)}` ? '正在依据当前授权引用生成待核对 DOCX 草稿' : '依据当前授权引用生成待核对 DOCX 草稿'" @click="composeDocumentFromAnswer(index)"><LoaderCircle v-if="composingAnswerKey === `answer-doc-${activeConversationId}-${Math.floor(index / 2)}`" class="answer-wait-icon" :size="14" aria-hidden="true" /><Sparkles v-else :size="14" />{{ composingAnswerKey === `answer-doc-${activeConversationId}-${Math.floor(index / 2)}` ? '正在生成草稿' : '生成文档草稿' }}</button>
                     <p v-if="message.draftError" class="answer-action-error" role="alert">草稿未生成：{{ message.draftError }}</p>
-                    <div class="answer-disclaimer" :class="{ processing: message.streaming }" role="status"><LoaderCircle v-if="message.streaming" class="answer-wait-icon" :size="14" aria-hidden="true" /><ShieldCheck v-else :size="14" aria-hidden="true" />{{ message.streaming ? '正在思考' : message.error ? '本次请求未完成' : message.mode === 'artifact_edit' ? 'AI 修改需人工确认，原资料不会被覆盖' : message.mode === 'file_access' ? '依据当前账号的文件权限，操作时会重新核验' : message.mode === 'general' ? '普通对话未使用企业资料' : message.answerStatus === 'needs_clarification' ? '补充条件后继续依据授权资料回答' : message.mode === 'file_answer' ? '仅依据所选文件，请核对内容' : message.citations?.length ? '请核对引用原文' : '未找到足够依据' }}</div>
+                    <div class="answer-disclaimer" :class="{ processing: message.streaming }" role="status"><LoaderCircle v-if="message.streaming" class="answer-wait-icon" :size="14" aria-hidden="true" /><ShieldCheck v-else :size="14" aria-hidden="true" />{{ message.streaming ? answerProgressText(message) : message.error ? '本次请求未完成' : message.mode === 'ppt_draft' ? '草稿仅依据所选资料，导出前请逐页核对' : message.mode === 'artifact_edit' ? 'AI 修改需人工确认，原资料不会被覆盖' : message.mode === 'file_access' ? '依据当前账号的文件权限，操作时会重新核验' : message.mode === 'general' ? '普通对话未使用企业资料' : message.answerStatus === 'needs_clarification' ? '补充条件后继续依据授权资料回答' : message.mode === 'file_answer' ? '仅依据所选文件，请核对内容' : message.citations?.length ? '请核对引用原文' : '未找到足够依据' }}</div>
                     <button v-if="message.error && message.retry" class="answer-retry" type="button" :disabled="questionBusy" @click="retryAnswer(index)">重试回答 <ArrowRight :size="14" /></button>
                   </div></div>
                 </template>
               </div>
               <form class="composer" @submit.prevent="ask()">
-                <textarea v-model="question" rows="2" :disabled="conversationLoading || questionBusy" :placeholder="editingArtifact || editingSource ? `询问《${(editingArtifact || editingSource)?.title}》，或描述要做的修改` : '输入问题，或选择文件后提问或修改'" aria-label="输入问题或文件修改要求" @keydown="onQuestionKeydown"></textarea>
+                <textarea ref="questionInput" v-model="question" rows="2" :disabled="conversationLoading || questionBusy" placeholder="有什么可以帮你？" aria-label="输入问题或文件修改要求" @keydown="onQuestionKeydown"></textarea>
+                <div v-if="editingArtifact || selectedSourceIds.length" class="composer-attachments" aria-label="已选文件">
+                  <span v-if="editingArtifact" class="composer-attachment" :title="editingArtifact.title"><FileText :size="14" /><span>{{ editingArtifact.title }}</span><button type="button" :aria-label="`移除${editingArtifact.title}`" @click="clearEditTarget"><X :size="13" /></button></span>
+                  <span v-for="id in selectedSourceIds" :key="id" class="composer-attachment" :title="docs.find(item => String(item.id) === id)?.title || '已选文件'"><FileText :size="14" /><span>{{ docs.find(item => String(item.id) === id)?.title || '已选文件' }}</span><button type="button" :aria-label="`移除${docs.find(item => String(item.id) === id)?.title || '已选文件'}`" @click="selectEditSource(id)"><X :size="13" /></button></span>
+                </div>
                 <div class="composer-actions">
                   <details v-if="sessionState === 'ready'" ref="editMenu" class="scope-menu edit-menu" @toggle="onEditMenuToggle" @keydown.esc.stop.prevent="editMenu && (editMenu.open = false)">
-                    <summary aria-label="选择文件" title="选择文件"><FileText :size="16" /><span>{{ editingArtifact?.title || editingSource?.title || '选择文件' }}</span><ChevronDown :size="14" /></summary>
+                    <summary aria-label="添加文件" title="添加文件"><Plus :size="16" /><span>添加文件</span><ChevronDown :size="14" /></summary>
                     <div class="scope-menu-panel edit-menu-panel">
+                      <div class="edit-menu-actions">
+                        <button type="button" @click="openFilePicker"><BookOpenText :size="16" />从知识库选择<ChevronRight :size="15" /></button>
+                        <button v-if="currentUser?.role === 'department_manager' || currentUser?.role === 'knowledge_admin'" type="button" @click="openUploadFromComposer"><Upload :size="16" />上传本地文件<ArrowUpRight :size="15" /></button>
+                      </div>
+                      <div v-if="filePickerOpen" class="edit-menu-browser">
                       <div class="edit-menu-search"><Search :size="16" /><input ref="fileSearchInput" v-model="fileSearch" type="search" placeholder="搜索文件名、类型或部门" aria-label="搜索文件" @keydown.enter.prevent /></div>
                       <div class="edit-menu-results">
-                        <button v-if="editingArtifactId || editingSourceId" class="edit-menu-clear" type="button" @click="clearEditTarget">取消选择</button>
+                        <button v-if="editingArtifactId || selectedSourceIds.length" class="edit-menu-clear" type="button" @click="clearEditTarget">取消选择</button>
                         <div v-if="filteredEditableArtifacts.length" class="scope-menu-heading">我的草稿 <small>{{ filteredEditableArtifacts.length }} 份</small></div>
                         <div v-for="item in filteredEditableArtifacts" :key="item.id" class="edit-menu-row" :class="{ selected: editingArtifactId === item.id }">
                           <button class="edit-menu-select" type="button" :aria-pressed="editingArtifactId === item.id" @click="selectEditArtifact(item.id)"><span>{{ item.title }}</span><small>{{ item.kind.toUpperCase() }} · {{ item.source_ids.length }} 份来源</small></button>
                           <button class="edit-menu-preview" type="button" :aria-label="`预览 ${item.title}`" :title="`预览 ${item.title}`" @click="openEditPreview('artifact', item.id, item.title)"><Eye :size="16" /></button>
                         </div>
                         <div v-if="filteredSourceDocs.length" class="scope-menu-heading">可见资料 <small>{{ filteredSourceDocs.length }} 份</small></div>
-                        <div v-for="item in filteredSourceDocs" :key="item.id" class="edit-menu-row" :class="{ selected: editingSourceId === String(item.id) }">
-                          <button class="edit-menu-select" type="button" :aria-pressed="editingSourceId === String(item.id)" @click="selectEditSource(String(item.id))"><span>{{ item.title }}</span><small>{{ item.type }} · {{ item.area }}</small></button>
+                        <div v-for="item in filteredSourceDocs" :key="item.id" class="edit-menu-row" :class="{ selected: selectedSourceIds.includes(String(item.id)) }">
+                          <button class="edit-menu-select" type="button" :aria-pressed="selectedSourceIds.includes(String(item.id))" @click="selectEditSource(String(item.id))"><span>{{ selectedSourceIds.includes(String(item.id)) ? '✓ ' : '' }}{{ item.title }}</span><small>{{ item.type }} · {{ item.area }}</small></button>
                           <button class="edit-menu-preview" type="button" :aria-label="`预览 ${item.title}`" :title="`预览 ${item.title}`" @click="openEditPreview('source', String(item.id), item.title)"><Eye :size="16" /></button>
                         </div>
                         <p v-if="!filteredEditableArtifacts.length && !filteredSourceDocs.length" class="edit-menu-empty">没有匹配的文件</p>
                       </div>
+                      </div>
                     </div>
                   </details>
-                  <button v-if="editingArtifactId || editingSourceId" class="clear-edit-target" type="button" aria-label="取消选择文件" title="取消选择文件" @click="clearEditTarget"><X :size="15" /></button>
-                  <select v-if="sessionState === 'ready' && gptAvailable && !editingArtifact && !editingSource" v-model="answerMode" class="composer-mode" :disabled="questionBusy" aria-label="回答方式" title="回答方式"><option value="extract">原文摘录</option><option value="gpt">GPT 引句</option></select>
-                  <button class="send-button" type="submit" :disabled="questionBusy || conversationLoading" aria-label="发送问题" title="发送问题"><ArrowUp :size="18" /></button>
+                  <select v-if="sessionState === 'ready' && gptAvailable && !editingArtifact && !selectedSourceIds.length" v-model="answerMode" class="composer-mode" :disabled="questionBusy" aria-label="回答方式" title="回答方式"><option value="extract">原文摘录</option><option value="gpt">GPT 引句</option></select>
+                  <button class="send-button" type="submit" :disabled="questionBusy || conversationLoading || !question.trim()" :aria-label="questionBusy ? '正在发送' : '发送问题'" :title="questionBusy ? '正在发送' : '发送问题'"><LoaderCircle v-if="questionBusy" class="answer-wait-icon" :size="18" /><ArrowUp v-else :size="18" /></button>
                 </div>
               </form>
+              <div v-if="focusEntry && sessionState === 'ready'" class="entry-actions" aria-label="快捷操作">
+                <button type="button" @click="prepareQuickAction('summary')"><FileText :size="17" />文档总结</button>
+                <button type="button" @click="prepareQuickAction('compare')"><Files :size="17" />文件对比</button>
+                <button v-if="collaborationAvailable" type="button" @click="prepareQuickAction('ppt')"><Presentation :size="17" />PPT 生成</button>
+                <button type="button" @click="prepareQuickAction('knowledge')"><BookOpenText :size="17" />知识库问答</button>
+              </div>
             </div>
             </div>
         </section>
@@ -1526,13 +1649,13 @@ watch(visibleTasks, items => {
               <thead><tr><th>资料名称</th><th>知识空间</th><th>可见范围</th><th>版本</th><th>原件</th><th>更新</th><th></th></tr></thead>
               <tbody>
                 <tr v-for="doc in pagedDocs" :key="doc.id">
-                  <td><div class="file-cell"><span class="file-tile" :class="doc.type.toLowerCase()"><Presentation v-if="doc.type === 'PPTX'" :size="18" /><FileText v-else :size="18" /></span><span><strong>{{ doc.title }}</strong><small>{{ doc.type }} · {{ doc.owner }}</small></span></div></td>
-                  <td>{{ doc.area }}</td>
-                  <td><span class="visibility-tag" :class="doc.visibility === '机密' ? 'secret' : doc.visibility === '部门受限' ? 'department' : ''">{{ doc.visibility }}</span></td>
-                  <td>{{ doc.version }}</td>
-                  <td><span class="original-status" :class="{ available: doc.has_original }">{{ doc.has_original ? '可下载' : '无原件' }}</span></td>
-                  <td>{{ doc.date }}</td>
-                  <td><button class="link-button" @click="selectedDoc = doc">查看 <ArrowRight :size="14" /></button></td>
+                  <td data-label="资料名称"><div class="file-cell"><span class="file-tile" :class="doc.type.toLowerCase()"><Presentation v-if="doc.type === 'PPTX'" :size="18" /><FileText v-else :size="18" /></span><span><strong>{{ doc.title }}</strong><small>{{ doc.type }} · {{ doc.owner }}</small></span></div></td>
+                  <td data-label="知识空间">{{ doc.area }}</td>
+                  <td data-label="可见范围"><span class="visibility-tag" :class="doc.visibility === '机密' ? 'secret' : doc.visibility === '部门受限' ? 'department' : ''">{{ doc.visibility }}</span></td>
+                  <td data-label="版本">{{ doc.version }}</td>
+                  <td data-label="原件"><span class="original-status" :class="{ available: doc.has_original }">{{ doc.has_original ? '可下载' : '无原件' }}</span></td>
+                  <td data-label="更新">{{ doc.date }}</td>
+                  <td><button class="link-button" :aria-label="`查看 ${doc.title}`" @click="selectedDoc = doc">查看 <ArrowRight :size="14" /></button></td>
                 </tr>
               </tbody>
             </table>
@@ -1563,19 +1686,18 @@ watch(visibleTasks, items => {
         </section>
 
         <section v-else-if="currentView === 'slides'" class="page standard-page">
-          <div class="creation-grid slides-grid"><div class="creation-form"><div class="step"><span class="step-num">01</span><div><h2>汇报设置</h2><label class="field-label">主题<input v-model="slideTitle" /></label><div class="two-fields"><label class="field-label">受众<select v-model="slideAudience"><option>部门例会</option><option>管理层汇报</option><option>项目复盘</option></select></label><label class="field-label">页数<select v-model.number="slideCount"><option v-if="![6, 8, 10].includes(slideCount)" :value="slideCount">{{ slideCount }} 页</option><option :value="6">6 页</option><option :value="8">8 页</option><option :value="10">10 页</option></select></label></div></div></div><div class="step"><span class="step-num">02</span><div><h2>企业模板</h2><div class="theme-row"><button class="theme-option" :class="{ selected: slideTheme === 'brief' }" @click="slideTheme = 'brief'"><span class="theme-mini clear"><i></i><b></b></span>清晰简报</button><button class="theme-option" :class="{ selected: slideTheme === 'strategy' }" @click="slideTheme = 'strategy'"><span class="theme-mini strategy"><i></i><b></b></span>战略汇报</button></div></div></div><div class="step"><span class="step-num">03</span><div><h2>来源资料 <small>已选 {{ slideSources.length }} 份</small></h2><label class="source-search"><Search :size="14" /><input v-model="slideSourceSearch" type="search" placeholder="查找来源资料" aria-label="查找 PPT 来源" /></label><div class="source-list"><label v-for="doc in pagedSlideSourceChoices" :key="doc.id" class="source-row"><input type="checkbox" :checked="slideSources.includes(doc.id)" @change="toggleSource(slideSources, doc.id)" /><span><strong>{{ doc.title }}</strong><small>{{ doc.area }} · {{ doc.version }}</small></span></label><p v-if="!slideSourceChoices.length" class="source-empty">没有匹配的资料</p></div><ListPager :page="slideSourcePage" :total="slideSourceChoices.length" :page-size="sourcePageSize" @change="slideSourcePage = $event" /><div class="form-end"><button class="button button-primary" :disabled="workBusy" @click="generateSlides"><Sparkles :size="16" />{{ workBusy ? '正在生成初稿' : collaborationAvailable ? '生成 PPT 初稿' : '生成资料草稿' }}</button></div><p v-if="!collaborationAvailable" class="slides-model-note">AI 模型未连接时，只能生成资料摘录提纲。</p></div></div></div>
-          <div class="preview-panel slide-preview"><div class="preview-header"><div><span>演示预览</span><strong>{{ slideArtifact?.title || slideTitle || '未命名演示' }}</strong></div><button v-if="slideArtifact?.status === 'pending'" class="button button-quiet" :disabled="!collaborationAvailable || workBusy || !slideEvidenceCurrent || slideInputsChanged || slideNotesDirty || collaborationRetryExhausted(slideArtifact)" title="根据所选资料生成或重新生成逐页 AI 初稿" @click="runArtifactCollaboration(slideArtifact)"><Sparkles :size="15" />{{ activeCollaborationId === slideArtifact.id ? '正在生成初稿' : collaborationRuns[slideArtifact.id]?.status === 'failed' && collaborationRuns[slideArtifact.id]?.draft_token === slideArtifact.draft_token ? collaborationRuns[slideArtifact.id]?.can_retry ? '继续生成初稿' : '已达重试上限' : slideArtifact.section_drafts.some(section => section.ai_text) ? '重新生成初稿' : '生成 AI 初稿' }}</button><button v-if="slideArtifact?.status === 'pending'" class="button button-quiet" :disabled="workBusy || !slideEvidenceCurrent || slideInputsChanged || slideNotesDirty" title="按逐页内容匹配图片；在线图库未配置时使用本地素材" @click="refreshSlideVisuals(slideArtifact)"><ImagePlus :size="15" />匹配配图</button><button v-if="slideArtifact?.status === 'pending' && slideArtifact.mode === 'standard' && slideArtifact.section_drafts.some(section => section.ai_text) && !slideArtifact.reflection_trace.length" class="button button-quiet" :disabled="!reflectionAvailable || workBusy || !slideEvidenceCurrent || slideInputsChanged || slideNotesDirty" title="让 Critic 检查 AI 初稿并限次修订" @click="runArtifactReflection(slideArtifact)"><Brain :size="15" />AI 反思</button><span class="status-badge">{{ slideArtifact?.status === 'completed' ? '已完成' : slideArtifact?.section_drafts.some(section => section.ai_text) ? 'AI 初稿待核对' : slideReady ? '待人工核对' : '待生成' }}</span></div>
+          <div class="slide-editor-heading"><button class="button button-quiet" type="button" @click="navigate('assistant')"><ChevronLeft :size="16" />返回对话</button><div><strong>{{ slideArtifact?.title }}</strong><span>{{ slideOutline.length }} 页 · {{ slideArtifact?.source_ids.length }} 份来源资料 · {{ slideArtifact?.theme === 'strategy' ? '战略汇报' : '清晰简报' }}</span></div></div>
+          <div class="preview-panel slide-preview"><div class="preview-header"><div><span>草稿预览</span><strong>第 {{ slideIndex + 1 }} 页 / 共 {{ slideOutline.length }} 页</strong></div><button v-if="slideArtifact?.status === 'pending'" class="button button-quiet" :disabled="!collaborationAvailable || workBusy || !slideEvidenceCurrent || slideNotesDirty || collaborationRetryExhausted(slideArtifact)" title="根据所选资料生成或重新生成逐页 AI 初稿" @click="runArtifactCollaboration(slideArtifact)"><Sparkles :size="15" />{{ activeCollaborationId === slideArtifact.id ? '正在生成初稿' : collaborationRuns[slideArtifact.id]?.status === 'failed' && collaborationRuns[slideArtifact.id]?.draft_token === slideArtifact.draft_token ? collaborationRuns[slideArtifact.id]?.can_retry ? '继续生成初稿' : '已达重试上限' : slideArtifact.section_drafts.some(section => section.ai_text) ? '重新生成初稿' : '生成 AI 初稿' }}</button><button v-if="slideArtifact?.status === 'pending'" class="button button-quiet" :disabled="workBusy || !slideEvidenceCurrent || slideNotesDirty" title="按逐页内容匹配图片；在线图库未配置时使用本地素材" @click="refreshSlideVisuals(slideArtifact)"><ImagePlus :size="15" />匹配配图</button><button v-if="slideArtifact?.status === 'pending' && slideArtifact.mode === 'standard' && slideArtifact.section_drafts.some(section => section.ai_text) && !slideArtifact.reflection_trace.length" class="button button-quiet" :disabled="!reflectionAvailable || workBusy || !slideEvidenceCurrent || slideNotesDirty" title="让 Critic 检查 AI 初稿并限次修订" @click="runArtifactReflection(slideArtifact)"><Brain :size="15" />AI 反思</button><span class="status-badge">{{ slideArtifact?.status === 'completed' ? '已完成' : slideArtifact?.section_drafts.some(section => section.ai_text) ? 'AI 初稿待核对' : slideReady ? '待人工核对' : '待生成' }}</span></div>
             <p v-if="slideArtifact?.status === 'pending' && !slideArtifact.collaboration_trace.length" class="ai-consent">运行后，所选资料的授权摘录会发送到已配置的模型服务。</p>
             <AgentCollaborationTimeline v-if="sessionState === 'ready'" :artifact="slideArtifact" :run="slideArtifact ? collaborationRuns[slideArtifact.id] : undefined" :running="activeCollaborationId === slideArtifact?.id" :available="collaborationAvailable" />
             <div v-if="slideEvidenceCurrent && activeSlideDraft?.ai_text" class="ai-suggestions"><strong>本页初稿依据 · 请核对</strong><template v-if="activeSlideDraft.ai_evidence?.length"><small v-for="(entry, index) in activeSlideDraft.ai_evidence" :key="`${entry.citation.document_id}-${index}`">{{ entry.citation.title }} {{ entry.citation.version }} · {{ entry.citation.location }}：{{ entry.quote }}</small></template><small v-else>依据原文：{{ activeSlideDraft.ai_quote }}</small></div>
-            <p v-if="slideInputsChanged" class="evidence-gap slide-warning">表单内容已改变；此预览和导出仍属于已保存任务。请重新生成逐页草稿。</p>
             <div class="slide-canvas" :class="[slidePreviewLayout, { dark: slidePreviewDark, reverse: slidePreviewReverse, strategy: slidePreviewTheme === 'strategy' }]">
               <img v-if="slidePreviewLayout !== 'focus'" class="slide-photo" :class="{ 'source-visual': activeSlideVisual?.source === 'document' }" :src="slidePreviewImage" :alt="activeSlideVisual?.source === 'document' ? '所选资料中的配图' : '通用商务场景配图'" />
               <strong class="slide-brand">{{ slideBrandName }}</strong>
               <div class="slide-content">
                 <span class="slide-art-number" aria-hidden="true">{{ String(slideIndex + 1).padStart(2, '0') }}</span>
-                <div class="slide-kicker">{{ slideArtifact?.title ?? slideTitle }} · {{ slideArtifact?.goal ?? slideAudience }}</div>
-                <div class="slide-main"><h2>{{ activeSlideTitle }}</h2><p v-if="slideReady && slideEvidenceCurrent && activeSlideDraft" :class="{ 'ai-slide-copy': !!activeSlideDraft.ai_text }">{{ activeSlideDraft.ai_text || (activeSlideDraft.evidence_gap ? '待补充证据：本页没有匹配片段。' : activeSlideDraft.text) }}</p><p v-if="slideReady && slideEvidenceCurrent && activeSlideDraft?.manual_note" class="slide-manual-preview">人工补充（{{ activeSlideDraft.manual_note_by }}）：{{ activeSlideDraft.manual_note }}</p></div>
+                <div class="slide-kicker">{{ slideArtifact?.title }}</div>
+                <div class="slide-main" :class="{ 'compact-title': activeSlideTitle.length > 22 }"><h2>{{ activeSlideTitle }}</h2><ul v-if="slideReady && slideEvidenceCurrent && activeSlideBullets.length" class="slide-bullets"><li v-for="(bullet, bulletIndex) in activeSlideBullets" :key="bulletIndex">{{ bullet }}</li></ul><p v-else-if="slideReady && slideEvidenceCurrent && activeSlideDraft">{{ activeSlideDraft.evidence_gap ? '待补充证据：本页没有匹配片段。' : activeSlideDraft.text }}</p><p v-if="slideReady && slideEvidenceCurrent && activeSlideDraft?.manual_note" class="slide-manual-preview">人工补充（{{ activeSlideDraft.manual_note_by }}）：{{ activeSlideDraft.manual_note }}</p></div>
               </div>
               <div class="slide-footer"><span class="slide-page-number">{{ String(slideIndex + 1).padStart(2, '0') }} / {{ String(slideOutline.length).padStart(2, '0') }}</span></div>
             </div>
@@ -1588,14 +1710,14 @@ watch(visibleTasks, items => {
             <div v-if="slideReady && !slideEvidenceCurrent" class="evidence-gap slide-warning">提纲已修改，需更新证据后核对。</div>
             <div class="slide-controls"><button class="icon-btn bordered" :disabled="slideIndex === 0" aria-label="上一页" title="上一页" @click="slideIndex--"><ChevronLeft :size="18" /></button><span>{{ slideIndex + 1 }} / {{ slideOutline.length }}</span><button class="icon-btn bordered" :disabled="slideIndex === slideOutline.length - 1" aria-label="下一页" title="下一页" @click="slideIndex++"><ChevronRight :size="18" /></button><div class="spacer"></div><button v-if="slideReady && !slideEvidenceCurrent && slideArtifact?.status === 'pending'" class="button button-quiet" :disabled="workBusy" @click="refreshArtifactEvidence(slideArtifact, slideOutline)">更新证据</button><button v-if="slideArtifact?.status === 'pending' && slideEvidenceCurrent" class="button button-quiet" :disabled="workBusy || !slideNotesDirty" @click="saveNotes(slideArtifact)">{{ slideNotesDirty ? '保存人工补充' : '补充已保存' }}</button><button class="button button-quiet" :disabled="!slideReady || workBusy || (sessionState !== 'demo' && !slideEvidenceCurrent && slideArtifact?.status !== 'completed')" @click="exportArtifact(slideArtifact, slideOutline)"><ArrowDownToLine :size="16" />导出 PPTX</button></div>
             <div class="slide-list"><span>逐页提纲</span><button v-for="(item, index) in slideOutline" :key="index" :class="{ active: slideIndex === index }" @click="slideIndex = index"><small>{{ String(index + 1).padStart(2, '0') }}</small>{{ item }}</button></div>
-          </div></div></section>
+          </div></section>
 
-        <section v-else-if="currentView === 'tasks'" class="page standard-page">
-          <div class="tabs"><button v-for="filter in ['全部', '已完成', '处理中', '待核对'] as const" :key="filter" :class="{ active: taskFilter === filter }" @click="taskFilter = filter">{{ filter }} <span>{{ filter === '全部' ? tasks.length : tasks.filter(task => task.status === filter).length }}</span></button></div>
-          <div class="data-surface"><table><thead><tr><th>任务名称</th><th>类型</th><th>资料</th><th>更新时间</th><th>状态</th><th></th></tr></thead><tbody><tr v-for="task in pagedTasks" :key="task.id"><td><div class="file-cell"><span class="file-tile"><FileText :size="18" /></span><span><strong>{{ task.title }}</strong><small>{{ sessionState === 'demo' ? '界面演示' : '当前账号创建' }}</small></span></div></td><td>{{ task.type }}</td><td>{{ task.sources }} 份</td><td>{{ task.updated }}</td><td><span class="task-status" :class="task.status === '处理中' ? 'processing' : task.status === '待核对' ? 'review' : ''">{{ task.status }}</span></td><td><button class="link-button" @click="openTask(task)">查看 <ArrowRight :size="14" /></button></td></tr></tbody></table><div v-if="visibleTasks.length === 0" class="table-empty">当前没有任务</div><ListPager :page="taskPage" :total="visibleTasks.length" :page-size="taskPageSize" @change="taskPage = $event" /></div>
-        </section>
+        <TasksPage v-else-if="currentView === 'tasks'" v-model:task-filter="taskFilter"
+          v-model:task-page="taskPage" :tasks="tasks" :visible-tasks="visibleTasks"
+          :paged-tasks="pagedTasks" :page-size="taskPageSize" :demo="sessionState === 'demo'"
+          @open="openTask" />
 
-        <section v-else class="page standard-page">
+        <section v-else class="page standard-page access-page">
           <div class="notice"><ShieldCheck :size="20" /><div><strong>{{ sessionState === 'demo' ? '当前为界面演示' : '资料访问由服务端授权控制' }}</strong><span>{{ sessionState === 'demo' ? '演示数据仅用于预览界面。' : '上传资料经审核发布；问答和生成文件仅使用当前账号有权访问的资料。关键操作留有本地审计记录，向量检索尚未接入。' }}</span></div></div>
           <div class="governance-grid"><div class="governance-panel"><h2>资料可见范围</h2><div v-for="level in ['内部公开', '部门受限', '机密']" :key="level" class="governance-row"><span class="visibility-tag" :class="level === '机密' ? 'secret' : level === '部门受限' ? 'department' : ''">{{ level }}</span><span>{{ docs.filter(doc => doc.visibility === level).length }} 份可见资料</span></div></div><div class="governance-panel"><h2>审核与审计</h2><div class="governance-row"><span><FileCheck2 :size="18" />发布审核</span><small>{{ sessionState === 'demo' ? '演示模式' : '已接入本地审核' }}</small></div><div class="governance-row"><span><Clock3 :size="18" />授权变更</span><small>{{ sessionState === 'demo' ? '演示模式' : '关键操作已记录' }}</small></div><div class="governance-row"><span><LockKeyhole :size="18" />下载复核</span><small>{{ sessionState === 'demo' ? '演示模式' : '生成文件下载时复核来源权限' }}</small></div></div></div>
           <div v-if="currentUser?.role === 'system_admin'" class="audit-section">
@@ -1648,7 +1770,7 @@ watch(visibleTasks, items => {
       </div>
     </div>
     <div v-if="selectedDoc" class="modal-overlay" @click.self="selectedDoc = null">
-      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="document-dialog-title">
+      <div class="modal document-detail-modal" role="dialog" aria-modal="true" aria-labelledby="document-dialog-title">
         <div class="modal-top"><h2 id="document-dialog-title">资料详情</h2><button class="icon-btn" aria-label="关闭" title="关闭" @click="selectedDoc = null"><X :size="19" /></button></div>
         <div class="modal-body">
           <div class="detail-heading"><span class="file-tile"><FileText :size="20" /></span><div><strong>{{ selectedDoc.title }}</strong><span>{{ selectedDoc.type }} · {{ selectedDoc.area }}</span></div></div>
@@ -1660,7 +1782,17 @@ watch(visibleTasks, items => {
         </div>
       </div>
     </div>
-    <div v-if="uploadOpen" class="modal-overlay" @click.self="uploadOpen = false"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="upload-dialog-title"><div class="modal-top"><h2 id="upload-dialog-title">上传资料</h2><button class="icon-btn" aria-label="关闭" title="关闭" @click="uploadOpen = false"><X :size="19" /></button></div><form class="modal-body" @submit.prevent="submitUpload"><label class="upload-area"><FilePlus2 :size="24" /><strong>{{ selectedFile?.name ?? '选择本地文件' }}</strong><span>支持 PDF、DOCX、PPTX、TXT、MD，上传后审核发布</span><input type="file" accept=".pdf,.docx,.pptx,.txt,.md" @change="handleFile" /></label><label class="field-label">资料名称<input v-model="uploadName" required /></label><div class="two-fields"><label class="field-label">知识空间<select v-model="uploadArea"><option>制度规范</option><option>产品资料</option><option>项目空间</option></select></label><label class="field-label">可见范围<select v-model="uploadVisibility"><option>内部公开</option><option>部门受限</option><option>机密</option></select></label></div><div class="modal-actions"><button type="button" class="button button-quiet" @click="uploadOpen = false">取消</button><button type="submit" class="button button-primary">提交审核</button></div></form></div></div>
+    <div v-if="uploadOpen" class="modal-overlay" @click.self="!workBusy && (uploadOpen = false)">
+      <div class="modal upload-modal" role="dialog" aria-modal="true" aria-labelledby="upload-dialog-title">
+        <div class="modal-top"><h2 id="upload-dialog-title">上传资料</h2><button class="icon-btn" type="button" aria-label="关闭" title="关闭" :disabled="workBusy" @click="uploadOpen = false"><X :size="19" /></button></div>
+        <form class="modal-body" @submit.prevent="submitUpload">
+          <label class="upload-area"><span class="upload-area-icon"><FilePlus2 :size="22" /></span><span class="upload-area-copy"><strong>{{ selectedFile?.name ?? '选择本地文件' }}</strong><small>支持 PDF、DOCX、PPTX、TXT、MD，上传后审核发布</small></span><input type="file" accept=".pdf,.docx,.pptx,.txt,.md" @change="handleFile" /></label>
+          <label class="field-label">资料名称<input v-model="uploadName" required /></label>
+          <div class="two-fields"><label class="field-label">知识空间<select v-model="uploadArea"><option>制度规范</option><option>产品资料</option><option>项目空间</option></select></label><label class="field-label">可见范围<select v-model="uploadVisibility"><option>内部公开</option><option>部门受限</option><option>机密</option></select></label></div>
+          <div class="modal-actions"><button type="button" class="button button-quiet" :disabled="workBusy" @click="uploadOpen = false">取消</button><button type="submit" class="button button-primary" :disabled="workBusy">{{ workBusy ? '正在上传…' : '提交审核' }}</button></div>
+        </form>
+      </div>
+    </div>
     <div v-if="toast" class="toast" role="status">{{ toast }}</div>
   </div>
 </template>

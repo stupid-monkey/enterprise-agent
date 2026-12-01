@@ -13,7 +13,8 @@ from app.api.auth import LocalAccount, LocalAuth, hash_password
 from app.api.conversations import ConversationRepository
 from app.api.main import create_app, memory_failure_code
 from app.api.memory_suggestions import (OpenAIMemorySuggester, eligible_auto_memory_text,
-                                        eligible_user_text, validated_candidates, validated_retractions)
+                                        eligible_user_text, durable_memory_candidate,
+                                        validated_candidates, validated_retractions)
 from app.api.user_memories import UserMemoryRepository
 from app.security.policy import Classification, Subject
 
@@ -57,6 +58,21 @@ class UserMemoryTests(unittest.TestCase):
             "username": name, "password": "password",
         }).json()["access_token"]
         return {"Authorization": f"Bearer {token}"}
+
+    def test_lifecycle_endpoint_is_owner_scoped_and_uncached(self):
+        repository = self.client.app.state.memories
+        repository.upsert(self.subjects["alice-a"], "answer_preference", "以后讲课不要代码")
+        self.assertEqual(self.client.get("/api/v1/me/memory-lifecycle").status_code, 401)
+        response = self.client.get("/api/v1/me/memory-lifecycle",
+                                   headers=self.headers("alice-a"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertTrue(any(item["current_state"] == "以后讲课不要代码"
+                            for item in response.json()["active"]))
+        other = self.client.get("/api/v1/me/memory-lifecycle",
+                                headers=self.headers("alice-b"))
+        self.assertFalse(any(item["current_state"] == "以后讲课不要代码"
+                             for item in other.json()["active"]))
 
     def wait_until(self, condition):
         deadline = time.monotonic() + 2
@@ -667,6 +683,243 @@ class UserMemoryTests(unittest.TestCase):
             {"kind": "role", "value": "设计师"},
             {"kind": "role", "value": "产品设计师"},
         ]}, "我是产品设计师"), [("role", "设计师")])
+
+    def test_auto_memory_requires_stable_explicit_scope(self):
+        accepted = (
+            ("role", "设计师", "我是设计师"),
+            ("task", "长期负责数据平台迁移", "我长期负责数据平台迁移"),
+            ("answer_preference", "以后讲课不要提供代码", "以后讲课不要提供代码"),
+            ("project_decision", "这个项目以后统一使用 A 评价协议",
+             "这个项目以后统一使用 A 评价协议"),
+            ("project_decision", "我已经决定采用新的研究方向",
+             "我已经决定采用新的研究方向"),
+            ("work_rule", "以后比较实验结果时，先核对数据划分与评价指标",
+             "以后比较实验结果时，先核对数据划分与评价指标"),
+            ("project_decision", "今天我已经决定采用 A 评价协议",
+             "今天我已经决定采用 A 评价协议"),
+            ("answer_preference", "以后讲课不要代码",
+             "我正在考虑换岗位。以后讲课不要代码"),
+        )
+        rejected = (
+            ("role", "研究员", "我正在考虑以后做研究员"),
+            ("task", "生成一份 PPT", "帮我临时生成一份 PPT"),
+            ("task", "数据平台迁移", "我的同事负责数据平台迁移"),
+            ("task", "研究方向", "我正在考虑更换研究方向"),
+            ("answer_preference", "简短回答", "这次请简短回答"),
+            ("role", "设计师", "我是设计师吗？"),
+            ("work_rule", "先核对数据划分",
+             "上次实验失败了，因为数据划分不一致，先核对数据划分"),
+            ("role", "研究员", "我是设计师，朋友是研究员"),
+            ("project_decision", "A 评价协议", "我决定吃面，A 评价协议可供参考"),
+            ("answer_preference", "简短回答", "以后讲课不要代码。这次请简短回答"),
+        )
+        for kind, value, text in accepted:
+            self.assertTrue(durable_memory_candidate(kind, value, text), text)
+            self.assertEqual(validated_candidates({"memories": [{"kind": kind,
+                                                                 "value": value}]}, text),
+                             [(kind, value)])
+        for kind, value, text in rejected:
+            self.assertFalse(durable_memory_candidate(kind, value, text), text)
+            self.assertEqual(validated_candidates({"memories": [{"kind": kind,
+                                                                 "value": value}]}, text), [])
+
+    def test_repository_rechecks_model_candidate_before_auto_write(self):
+        repository = UserMemoryRepository(":memory:", default_auto_suggest=True)
+        subject = self.subjects["alice-a"]
+        try:
+            self.assertIsNone(repository.upsert_auto(
+                subject, "task", "生成一份 PPT", "source-1", "帮我临时生成一份 PPT"))
+            self.assertIsNone(repository.upsert_auto(
+                subject, "role", "研究员", "source-2", "我正在考虑以后做研究员"))
+            self.assertEqual(repository.list_for(subject), [])
+            self.assertIsNotNone(repository.upsert_auto(
+                subject, "answer_preference", "以后讲课不要提供代码",
+                "source-3", "以后讲课不要提供代码"))
+            self.assertIsNotNone(repository.upsert_auto(
+                subject, "work_rule", "以后比较实验结果时先核对评价指标",
+                "source-4", "以后比较实验结果时先核对评价指标"))
+        finally:
+            repository.close()
+
+    def test_project_decision_and_work_rule_apply_across_conversations(self):
+        repository = self.client.app.state.memories
+        subject = self.subjects["alice-a"]
+        repository.default_auto_suggest = True
+        old_id = self.client.app.state.conversations.append(
+            subject, None, "这个项目以后统一使用 A 评价协议", "general",
+            {"status": "general", "paragraphs": ["收到"], "citations": []})
+        repository.upsert_auto(subject, "project_decision",
+                               "这个项目以后统一使用 A 评价协议", old_id,
+                               "这个项目以后统一使用 A 评价协议")
+        repository.upsert_auto(subject, "work_rule",
+                               "以后比较实验结果时，先核对数据划分与评价指标", old_id,
+                               "以后比较实验结果时，先核对数据划分与评价指标")
+        self.client.post("/api/v1/conversations/answers/stream",
+                         headers=self.headers("alice-a"),
+                         json={"question": "我该怎么比较实验结果？"})
+        profile = self.responder.calls[-1][2]
+        self.assertIn("A 评价协议", profile["project_decision"])
+        self.assertIn("先核对数据划分", profile["work_rule"])
+        self.client.delete(f"/api/v1/conversations/{old_id}",
+                           headers=self.headers("alice-a"))
+        kinds = {item["kind"] for item in repository.list_for(subject)}
+        self.assertNotIn("project_decision", kinds)
+        self.assertNotIn("work_rule", kinds)
+
+    def test_multiple_scoped_memories_are_isolated_relevant_and_individually_deletable(self):
+        alice = self.headers("alice-a")
+        bob = self.headers("bob-a")
+        repo = self.client.app.state.memories
+        subject = self.subjects["alice-a"]
+        repo.default_auto_suggest = True
+        first = repo.upsert_auto(subject, "project_decision",
+                                 "门店巡检项目采用 A 协议", "source-a",
+                                 "我已经决定门店巡检项目采用 A 协议")
+        second = repo.upsert_auto(subject, "project_decision",
+                                  "财务改造项目采用 B 协议", "source-b",
+                                  "我已经决定财务改造项目采用 B 协议")
+        self.assertIsNotNone(first)
+        self.assertIsNotNone(second)
+        self.assertNotEqual(first["id"], second["id"])
+        listed = self.client.get("/api/v1/me/memories", headers=alice).json()
+        self.assertEqual(len(listed), 2)
+        self.assertTrue(all(row["evidence_status"] == "user_stated" for row in listed))
+        self.assertEqual(self.client.get("/api/v1/me/memories", headers=bob).json(), [])
+        from app.api.memory_scope import relevant_profile
+        selected = relevant_profile(repo.list_for(subject), "门店巡检项目采用什么协议？")
+        self.assertIn("A 协议", selected["project_decision"])
+        self.assertNotIn("B 协议", selected["project_decision"])
+        qualified = relevant_profile(repo.list_for(subject), "我之前提到门店巡检项目用什么协议？")
+        self.assertIn("A 协议", qualified["project_decision"])
+        self.assertNotIn("project_decision", relevant_profile(
+            repo.list_for(subject), "今天天气如何？"))
+        self.assertEqual(self.client.delete(
+            f"/api/v1/me/memories/project_decision/{first['id']}",
+            headers=bob).status_code, 404)
+        self.assertEqual(self.client.delete(
+            f"/api/v1/me/memories/project_decision/{first['id']}",
+            headers=alice).status_code, 204)
+        self.assertEqual([item["id"] for item in repo.list_for(subject)], [second["id"]])
+        self.assertIsNone(repo.upsert_auto(subject, "project_decision",
+                                           "门店巡检项目采用 A 协议", "source-a",
+                                           "我已经决定门店巡检项目采用 A 协议"))
+
+    def test_scoped_memory_manual_confirmation_and_source_cleanup(self):
+        repo = self.client.app.state.memories
+        subject = self.subjects["alice-a"]
+        repo.default_auto_suggest = True
+        auto = repo.upsert_auto(subject, "work_rule", "以后比较实验结果时先检查数据划分",
+                                "source-a", "以后比较实验结果时先检查数据划分")
+        manual = repo.upsert(subject, "work_rule", auto["value"])
+        self.assertEqual(manual["id"], auto["id"])
+        self.assertEqual(manual["evidence_status"], "manual_confirmed")
+        self.assertIsNone(manual["source_conversation_id"])
+        repo.discard_conversation_suggestions(subject, "source-a")
+        self.assertEqual(len(repo.list_for(subject)), 1)
+
+    def test_conflicting_decisions_are_withheld_from_profile(self):
+        from app.api.memory_scope import relevant_profile
+        repo = self.client.app.state.memories
+        subject = self.subjects["alice-a"]
+        repo.upsert(subject, "project_decision", "门店巡检项目采用 A 协议")
+        repo.upsert(subject, "project_decision", "我决定门店巡检项目使用 B 协议")
+        repo.upsert(subject, "project_decision", "门店巡检项目使用 PostgreSQL 数据库")
+        profile = relevant_profile(repo.list_for(subject), "门店巡检项目目前采用什么协议？")
+        self.assertIn("门店巡检项目的协议", profile["_memory_conflicts"])
+        self.assertNotIn("A 协议", str(profile))
+        self.assertNotIn("B 协议", str(profile))
+        self.assertIn("PostgreSQL 数据库", profile["project_decision"])
+        unrelated = relevant_profile(repo.list_for(subject), "财务改造项目目前采用什么协议？")
+        self.assertNotIn("_memory_conflicts", unrelated)
+        response = self.client.post("/api/v1/conversations/answers/stream",
+                                    headers=self.headers("alice-a"),
+                                    json={"question": "门店巡检项目目前采用什么协议？"})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("不同的决定", response.text)
+        correction = self.client.post("/api/v1/conversations/answers/stream",
+                                      headers=self.headers("alice-a"),
+                                      json={"question": "我现在决定门店巡检项目采用 B 协议，记住了吗？"})
+        self.assertEqual(correction.status_code, 200)
+        self.assertNotIn("不同的决定", correction.text)
+
+    def test_explicit_project_decision_replacement_suppresses_old_auto_fact(self):
+        from app.api.memory_scope import relevant_profile
+        repo = UserMemoryRepository(":memory:", default_auto_suggest=True)
+        subject = self.subjects["alice-a"]
+        old_value = "门店巡检项目采用 A 协议"
+        replacement = "我已经决定把门店巡检项目的协议从 A 改为 B"
+        try:
+            old = repo.upsert_auto(subject, "project_decision", old_value,
+                                   "source-old", "我已经决定" + old_value)
+            other = repo.upsert_auto(subject, "project_decision",
+                                     "财务改造项目采用 C 协议", "source-other",
+                                     "我已经决定财务改造项目采用 C 协议")
+            new = repo.upsert_auto(subject, "project_decision", replacement,
+                                   "source-new", replacement)
+            self.assertIsNotNone(new)
+            ids = {item["id"] for item in repo.list_for(subject)}
+            self.assertEqual(ids, {new["id"], other["id"]})
+            profile = relevant_profile(repo.list_for(subject), "门店巡检项目目前采用什么协议？")
+            self.assertIn("改为 B", profile["project_decision"])
+            self.assertNotIn("_memory_conflicts", profile)
+            self.assertIsNone(repo.upsert_auto(subject, "project_decision", old_value,
+                                               "source-old", "我已经决定" + old_value))
+            repo.discard_conversation_suggestions(subject, "source-new")
+            self.assertEqual([item["id"] for item in repo.list_for(subject)], [other["id"]])
+        finally:
+            repo.close()
+
+    def test_ambiguous_or_manual_old_decision_is_not_auto_retracted(self):
+        repo = UserMemoryRepository(":memory:", default_auto_suggest=True)
+        subject = self.subjects["alice-a"]
+        old_value = "门店巡检项目采用 A 协议"
+        try:
+            manual = repo.upsert(subject, "project_decision", old_value)
+            uncertain = "我正在考虑把门店巡检项目的协议从 A 改为 B"
+            self.assertIsNone(repo.upsert_auto(subject, "project_decision", uncertain,
+                                               "source-uncertain", uncertain))
+            replacement = "我已经决定把门店巡检项目的协议从 A 改为 B"
+            self.assertIsNotNone(repo.upsert_auto(subject, "project_decision",
+                                                   replacement, "source-new", replacement))
+            self.assertIn(manual["id"], {item["id"] for item in repo.list_for(subject)})
+        finally:
+            repo.close()
+
+    def test_scoped_memory_has_bounded_count(self):
+        repo = UserMemoryRepository(":memory:")
+        subject = self.subjects["alice-a"]
+        try:
+            for index in range(20):
+                repo.upsert(subject, "work_rule", f"以后核对步骤 {index}")
+            self.assertEqual(len(repo.list_for(subject)), 20)
+            with self.assertRaisesRegex(ValueError, "MEMORY_SCOPE_LIMIT"):
+                repo.upsert(subject, "work_rule", "以后核对步骤 21")
+            repo.upsert(subject, "work_rule", "以后核对步骤 0")
+            self.assertEqual(len(repo.list_for(subject)), 20)
+        finally:
+            repo.close()
+
+    def test_legacy_scoped_fact_migrates_without_loss(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "memories.sqlite3"
+            db = sqlite3.connect(path)
+            with db:
+                db.execute("""CREATE TABLE user_memories (
+                    org_id TEXT, owner_id TEXT, kind TEXT, value TEXT,
+                    created_at TEXT, updated_at TEXT,
+                    PRIMARY KEY (org_id, owner_id, kind))""")
+                db.execute("""INSERT INTO user_memories VALUES
+                    ('org-a', 'alice', 'project_decision', '门店巡检项目采用 A 协议',
+                     '2026-11-01T00:00:00+00:00', '2026-11-01T00:00:00+00:00')""")
+            db.close()
+            repo = UserMemoryRepository(path)
+            try:
+                rows = repo.list_for(self.subjects["alice-a"])
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]["value"], "门店巡检项目采用 A 协议")
+                self.assertEqual(rows[0]["evidence_status"], "manual_confirmed")
+            finally:
+                repo.close()
 
     def test_context_is_bounded_to_prior_general_user_turns(self):
         class ContextSuggester:

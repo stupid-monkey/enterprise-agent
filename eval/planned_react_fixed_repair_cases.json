@@ -1,0 +1,53 @@
+[
+  {
+    "name": "birch_training_compliance",
+    "role": "manager",
+    "question": "整理新员工必修培训准入与逾期补训两阶段要求，结合人事和合规资料",
+    "outline": ["必修培训准入", "逾期补训和权限处理"],
+    "documents": [
+      {"key": "people", "title": "白桦员工培训管理规定", "text": "白桦人事说明：课程目录每季度更新。\n\n白桦人事说明：导师名单由部门维护。\n\n白桦人事说明：培训室在三楼。\n\n白桦新员工须在入职后五个工作日内完成信息安全课程，并由直属经理确认测验成绩后申请业务系统权限。\n\n白桦员工未在期限内通过必修测验时，人事专员须安排七日内补训，并将结果告知直属经理。"},
+      {"key": "compliance", "title": "白桦岗位合规准入规则", "text": "白桦合规说明：审计清单按年度编号。\n\n白桦合规说明：培训签到采用电子签名。\n\n白桦合规说明：例会每月召开。\n\n白桦涉及客户数据的岗位上岗前，合规负责人须核对保密承诺书和岗位培训通过记录，缺一项不得开通数据导出权限。\n\n白桦必修培训逾期人员的高敏感系统权限须暂缓开通；已开通的临时权限应由系统管理员当日暂停，直至补训通过。"}
+    ],
+    "source_keys": ["people", "compliance"],
+    "required_facts": [
+      {"section_index": 0, "source_key": "people", "phrase": "五个工作日内完成信息安全课程", "accepted_draft_phrases": ["5个工作日内完成信息安全课程"]},
+      {"section_index": 0, "source_key": "compliance", "phrase": "缺一项不得开通数据导出权限"},
+      {"section_index": 1, "source_key": "people", "phrase": "七日内补训", "accepted_draft_phrases": ["7日内补训"]},
+      {"section_index": 1, "source_key": "compliance", "phrase": "当日暂停"}
+    ]
+  },
+  {
+    "name": "harbor_contract_control",
+    "role": "manager",
+    "question": "编写客户合同签署审核和合同变更终止的执行指引，结合法务和财务规定",
+    "outline": ["客户合同签署前审核", "合同变更与终止处理"],
+    "documents": [
+      {"key": "legal", "title": "港湾客户合同法务细则", "text": "港湾法务说明：模板封面按年份调整。\n\n港湾法务说明：电子印章由行政保管。\n\n港湾法务说明：条款库按行业分类。\n\n港湾客户合同签署前，法务经理须审查责任限制条款和数据处理附件；偏离标准模板时须形成书面风险意见。\n\n港湾合同提前终止申请须由法务经理核对违约责任和通知期限，并在发送终止通知前取得业务负责人确认。"},
+      {"key": "finance", "title": "港湾合同财务审核规则", "text": "港湾财务说明：发票抬头从主数据读取。\n\n港湾财务说明：预算报表每月汇总。\n\n港湾财务说明：汇率来源由财务维护。\n\n港湾合同金额超过一百万元时，财务总监须核对付款节点与预算余额，批准后方可签署。\n\n港湾合同变更导致应收金额减少超过百分之十时，财务经理须重新评估坏账风险并更新收入预测。"}
+    ],
+    "source_keys": ["legal", "finance"],
+    "required_facts": [
+      {"section_index": 0, "source_key": "legal", "phrase": "书面风险意见"},
+      {"section_index": 0, "source_key": "finance", "phrase": "超过一百万元", "accepted_draft_phrases": ["超过100万元"]},
+      {"section_index": 1, "source_key": "legal", "phrase": "发送终止通知前取得业务负责人确认"},
+      {"section_index": 1, "source_key": "finance", "phrase": "减少超过百分之十", "accepted_draft_phrases": ["减少超过10%"]}
+    ]
+  },
+  {
+    "name": "elm_equipment_recovery",
+    "role": "manager",
+    "question": "形成生产设备检修准备和故障恢复验收两章节说明，明确设备与安全责任",
+    "outline": ["设备检修准备和隔离", "故障恢复与重新投产"],
+    "documents": [
+      {"key": "maintenance", "title": "榆林设备检修操作规程", "text": "榆林设备说明：备件库按型号分类。\n\n榆林设备说明：保养计划每月滚动更新。\n\n榆林设备说明：工单编号由系统自动生成。\n\n榆林计划检修前，设备主管须核对停机窗口、备件清单和作业人员资质，并经生产负责人确认。\n\n榆林故障修复后，设备工程师须完成空载试运行三十分钟，并保存振动和温度记录后申请复产。"},
+      {"key": "safety", "title": "榆林检修安全管控标准", "text": "榆林安全说明：防护用品按班组发放。\n\n榆林安全说明：安全标识每半年检查。\n\n榆林安全说明：夜间照明由值班员检查。\n\n榆林设备检修开始前，安全员须验证断电挂牌和残余能量释放，未经双人确认不得进入设备内部。\n\n榆林设备重新投产前，安全员须确认防护罩复位和现场人员撤离，并由生产负责人签发复产许可。"}
+    ],
+    "source_keys": ["maintenance", "safety"],
+    "required_facts": [
+      {"section_index": 0, "source_key": "maintenance", "phrase": "作业人员资质"},
+      {"section_index": 0, "source_key": "safety", "phrase": "未经双人确认不得进入设备内部"},
+      {"section_index": 1, "source_key": "maintenance", "phrase": "空载试运行三十分钟", "accepted_draft_phrases": ["空载试运行30分钟"]},
+      {"section_index": 1, "source_key": "safety", "phrase": "生产负责人签发复产许可"}
+    ]
+  }
+]

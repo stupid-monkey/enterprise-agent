@@ -9,12 +9,16 @@ from app.api.general_chat import local_reply
 
 Intent = Literal["knowledge", "general"]
 
-FILE_EDIT_TERMS = ("修改", "改成", "改为", "替换", "删除", "删掉", "补充", "新增", "添加", "润色", "重写", "调整", "精简", "扩写", "修订", "编辑")
+FILE_EDIT_TERMS = ("修改", "改成", "改为", "替换", "删除", "删掉", "补充", "新增", "添加", "润色", "重写", "改写", "调整", "精简", "扩写", "写短", "写长", "修订", "编辑")
 
 
-def route_file_intent(question: str) -> Literal["answer", "edit"]:
-    """Conservative routing: an ambiguous file request remains read-only."""
+def route_file_intent(question: str) -> Literal["answer", "edit", "general"]:
+    """Keep unmistakable ordinary chat out of selected-file retrieval."""
     text = question.strip().lower()
+    if local_reply(question) is not None or re.fullmatch(
+            r"(?:请问)?(?:你|您)(?:是(?:谁|什么)|是什么(?:助手|模型)|能做什么|可以做什么)[？?！!。\s]*",
+            text):
+        return "general"
     return "edit" if any(term in text for term in FILE_EDIT_TERMS) else "answer"
 
 KNOWLEDGE_TERMS = (

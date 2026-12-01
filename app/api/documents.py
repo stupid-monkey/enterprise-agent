@@ -256,12 +256,14 @@ class DocumentRepository:
         return document_id
 
     def search_visible(self, subject: Subject, question: str, *, area: str | None = None,
-                       limit: int = 3) -> list[SearchHit]:
+                       limit: int = 3, document_ids: frozenset[str] | None = None) -> list[SearchHit]:
         terms = search_terms(question, question=True)
-        if not subject.active or not terms or limit < 1:
+        if (not subject.active or not terms or limit < 1
+                or (document_ids is not None and not document_ids)):
             return []
         cache_key = None
-        if self.search_cache is not None:
+        # A scoped search must filter before ranking; the shared cache stores unscoped top hits.
+        if self.search_cache is not None and document_ids is None:
             with self._lock:
                 epoch = self._db.execute("SELECT version FROM search_policy_epoch LIMIT 1").fetchone()[0]
             identity = [subject.org_id, subject.user_id, subject.role.value,
@@ -275,9 +277,11 @@ class DocumentRepository:
                 if restored is not None:
                     return restored
         placeholders = ", ".join("?" for _ in terms)
+        scope_filter = (" AND d.document_id IN (" + ", ".join("?" for _ in document_ids) + ")"
+                        if document_ids is not None else "")
         params = (*sorted(terms), subject.org_id, subject.clearance.value, subject.user_id, subject.role.value,
                   subject.user_id, json.dumps(sorted(subject.department_ids)), subject.user_id,
-                  area, area)
+                  area, area, *(sorted(document_ids) if document_ids is not None else ()))
         with self._lock:
             rows = self._db.execute("""SELECT d.*, s.segment_id, s.location AS segment_location,
                    s.text AS segment_text, COUNT(DISTINCT t.term) AS match_count
@@ -298,6 +302,7 @@ class DocumentRepository:
                      OR (d.visibility = 'allowlist' AND EXISTS
                          (SELECT 1 FROM json_each(d.allowed_user_ids) WHERE value = ?)))
                 AND (? IS NULL OR d.area = ?)
+                """ + scope_filter + """
                 GROUP BY s.segment_id ORDER BY match_count DESC, s.segment_id LIMIT 50""", params).fetchall()
         hits: list[tuple[int, SearchHit, int]] = []
         for row in rows:

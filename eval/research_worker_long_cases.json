@@ -1,0 +1,90 @@
+[
+  {
+    "name": "long_vendor_onboarding",
+    "role": "manager",
+    "question": "整理云杉供应商准入的资质审核和现场验收规则",
+    "documents": [
+      {
+        "key": "qualification",
+        "title": "云杉供应商资质审核手册",
+        "text": "云杉项目介绍：本手册用于采购团队识别供应商。\n\n流程说明：采购专员先登记公司名称和联系人。\n\n资料管理：扫描件应上传企业资料库。\n\n云杉供应商准入时，采购专员须核验营业执照、税务状态和近两年履约记录；缺少任一项不得提交审批。\n\n复核安排：采购经理应记录资质审核结论。"
+      },
+      {
+        "key": "acceptance",
+        "title": "云杉供应商现场验收规范",
+        "text": "云杉项目说明：到货后按采购单核对物料编码。\n\n仓库准备：验收区保持整洁。\n\n表单要求：验收人员填写日期和批次。\n\n云杉供应商首批到货须由质量经理和采购经理共同现场验收；发现批次不一致时整批隔离，不得先入库后补验。\n\n记录归档：签字表交采购团队保存。"
+      }
+    ],
+    "source_keys": ["qualification", "acceptance"],
+    "required_facts": [
+      {"source_key": "qualification", "phrase": "近两年履约记录", "accepted_draft_phrases": ["近2年履约记录"]},
+      {"source_key": "acceptance", "phrase": "整批隔离"}
+    ]
+  },
+  {
+    "name": "long_data_export",
+    "role": "manager",
+    "question": "整理青禾客户数据导出授权和保留期限",
+    "documents": [
+      {
+        "key": "authorization",
+        "title": "青禾客户数据导出授权规定",
+        "text": "青禾项目背景：销售分析需要使用统计信息。\n\n申请登记：申请单应填写用途和业务团队。\n\n导出环境：使用企业设备。\n\n青禾客户数据含手机号时，导出须由数据保护负责人和业务负责人双签批准；普通销售主管不得单独批准。\n\n日志要求：系统记录申请编号。"
+      },
+      {
+        "key": "retention",
+        "title": "青禾客户数据保留与删除办法",
+        "text": "青禾项目背景：工作文件保存在指定位置。\n\n命名要求：文件名包含项目编号。\n\n传输说明：不得经私人邮箱发送。\n\n青禾客户数据导出副本仅可保留十四天；到期须删除本地副本并在审计台账登记删除时间。\n\n复核说明：部门每季度检查台账。"
+      }
+    ],
+    "source_keys": ["authorization", "retention"],
+    "required_facts": [
+      {"source_key": "authorization", "phrase": "双签批准"},
+      {"source_key": "retention", "phrase": "十四天", "accepted_draft_phrases": ["14天"]}
+    ]
+  },
+  {
+    "name": "long_change_window",
+    "role": "manager",
+    "question": "整理远山生产变更的准入条件和失败回滚要求",
+    "documents": [
+      {
+        "key": "entry",
+        "title": "远山生产变更窗口准入清单",
+        "text": "远山项目概览：平台每周评估变更计划。\n\n排班事项：值班表按月更新。\n\n记录事项：工单填写执行人。\n\n远山生产变更进入窗口前必须完成回归测试和备份恢复演练，并由变更经理确认两项结果；缺一项不得上线。\n\n复盘事项：每月汇总变更数量。"
+      },
+      {
+        "key": "rollback",
+        "title": "远山生产变更回滚要求",
+        "text": "远山项目概览：变更期间保留联系人。\n\n监测事项：观察关键接口响应。\n\n会议事项：同步进度给相关团队。\n\n远山生产变更后若核心接口错误率连续五分钟超过百分之三，值班负责人须立即回滚，并在一小时内提交影响范围记录。\n\n归档事项：工单保留执行时间。"
+      }
+    ],
+    "source_keys": ["entry", "rollback"],
+    "required_facts": [
+      {"source_key": "entry", "phrase": "备份恢复演练"},
+      {"source_key": "rollback", "phrase": "百分之三", "accepted_draft_phrases": ["3%"]}
+    ]
+  },
+  {
+    "name": "long_warehouse_transfer",
+    "role": "manager",
+    "question": "整理松林仓库跨部门调拨的审批和差异处理流程",
+    "documents": [
+      {
+        "key": "approval",
+        "title": "松林仓库跨部门调拨审批规则",
+        "text": "松林项目介绍：仓库按部门保管设备。\n\n单据说明：调拨单填写资产编号。\n\n盘点说明：每月核对库存。\n\n松林仓库跨部门调拨必须由调出部门负责人和调入部门负责人共同批准；审批完成前不得发货。\n\n交接说明：经办人记录物流单号。"
+      },
+      {
+        "key": "difference",
+        "title": "松林仓库调拨差异处理办法",
+        "text": "松林项目介绍：收货人员检查包装。\n\n标签说明：设备标签应保持清晰。\n\n通知说明：到货信息同步资产管理员。\n\n松林仓库调拨到货数量与批准单不一致时，接收方须在两个工作日内提交差异单；未经财务复核不得调整资产账。\n\n结案说明：差异单与调拨单关联保存。"
+      }
+    ],
+    "source_keys": ["approval", "difference"],
+    "required_facts": [
+      {"source_key": "approval", "phrase": "共同批准"},
+      {"source_key": "difference", "phrase": "两个工作日内", "accepted_draft_phrases": ["2个工作日内"]}
+    ]
+  }
+]

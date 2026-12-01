@@ -23,6 +23,7 @@ from pptx.oxml.xmlchemy import OxmlElement
 from pptx.util import Inches, Pt as SlidePt
 
 from app.api.content import search_terms, split_segments
+from app.api.prompt_boundary import is_instruction_line
 from app.api.documents import DocumentRepository, OriginalVersionChanged
 from app.api.collaboration import CollaborationModel, run_collaboration
 from app.api.slide_visuals import (UnsplashPhotoProvider, best_document_visual,
@@ -192,6 +193,21 @@ class ArtifactRepository:
                 before_text TEXT NOT NULL, revised_text TEXT NOT NULL, source_quote TEXT NOT NULL,
                 instruction TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending'
             )""")
+            proposal_columns = {row["name"] for row in self._db.execute(
+                "PRAGMA table_info(artifact_edit_proposals)")}
+            if "tool_request_id" not in proposal_columns:
+                self._db.execute("ALTER TABLE artifact_edit_proposals ADD COLUMN tool_request_id TEXT")
+            if "tool_input_hash" not in proposal_columns:
+                self._db.execute("ALTER TABLE artifact_edit_proposals ADD COLUMN tool_input_hash TEXT")
+            self._db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS artifact_edit_tool_request
+                ON artifact_edit_proposals(org_id, owner_id, tool_request_id)
+                WHERE tool_request_id IS NOT NULL""")
+            self._db.execute("""CREATE TABLE IF NOT EXISTS agent_tool_requests (
+                org_id TEXT NOT NULL, owner_id TEXT NOT NULL, request_id TEXT NOT NULL,
+                input_hash TEXT NOT NULL, status TEXT NOT NULL,
+                lease_token TEXT NOT NULL, lease_until REAL NOT NULL,
+                PRIMARY KEY (org_id, owner_id, request_id)
+            )""")
             self._db.execute("""CREATE TABLE IF NOT EXISTS artifact_slide_visuals (
                 artifact_id TEXT NOT NULL, page_index INTEGER NOT NULL, basis TEXT NOT NULL,
                 category TEXT NOT NULL, source TEXT NOT NULL, asset_name TEXT,
@@ -276,7 +292,7 @@ class ArtifactRepository:
                                                         "title": candidate_record.title,
                                                         "version": candidate_record.version,
                                                         "location": candidate_location}})
-                        if len(supporting) == 2:
+                        if len(supporting) == min(3, len(sources)):
                             break
                     draft["supporting_sources"] = supporting
                 drafts.append(draft)
@@ -615,7 +631,9 @@ class ArtifactRepository:
         return row["image"] if row else None
 
     def propose_edit(self, subject: Subject, artifact_id: str, documents: DocumentRepository,
-                     instruction: str, model: CollaborationModel) -> dict | None:
+                     instruction: str, model: CollaborationModel, *,
+                     tool_request_id: str | None = None,
+                     tool_input_hash: str | None = None) -> dict | None:
         item = self.get(subject, artifact_id, documents)
         if item is None:
             return None
@@ -646,7 +664,9 @@ class ArtifactRepository:
         evidence = [section["text"]] + [source["text"] for source in section.get("supporting_sources", [])]
         limit = 400 if item["kind"] == "docx" else 160
         if (section["evidence_gap"] or not isinstance(revised, str) or not revised.strip()
-                or len(revised) > limit or not isinstance(quote, str) or not quote.strip()
+                or len(revised) > limit or is_instruction_line(revised)
+                or not isinstance(quote, str) or not quote.strip()
+                or is_instruction_line(quote)
                 or len(quote) > 450 or not any(quote in text for text in evidence)
                 or any((ord(char) < 32 and char not in "\n\t") or ord(char) == 127
                        for char in revised + quote)):
@@ -663,11 +683,79 @@ class ArtifactRepository:
             proposal_id = uuid4().hex
             self._db.execute("""INSERT INTO artifact_edit_proposals
                 (id, org_id, owner_id, artifact_id, draft_token, section_index, before_text,
-                 revised_text, source_quote, instruction, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')""",
+                 revised_text, source_quote, instruction, status, tool_request_id, tool_input_hash)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)""",
                 (proposal_id, subject.org_id, subject.user_id, artifact_id, item["draft_token"],
-                 index, before, revised.strip(), quote, instruction))
+                 index, before, revised.strip(), quote, instruction,
+                 tool_request_id, tool_input_hash))
         return self.get_edit_proposal(subject, proposal_id, documents)
+
+    def tool_edit_proposal(self, subject: Subject, request_id: str, input_hash: str,
+                           documents: DocumentRepository) -> dict | None:
+        with self._lock:
+            row = self._db.execute("""SELECT id, tool_input_hash FROM artifact_edit_proposals
+                WHERE org_id = ? AND owner_id = ? AND tool_request_id = ?""",
+                (subject.org_id, subject.user_id, request_id)).fetchone()
+        if row is None:
+            return None
+        if row["tool_input_hash"] != input_hash:
+            raise CompositionConflict()
+        return self.get_edit_proposal(subject, row["id"], documents)
+
+    def claim_tool_request(self, subject: Subject, request_id: str,
+                           input_hash: str, lease_seconds: float = 45.0) -> tuple[str, str | None]:
+        """Atomically claim a task across API processes sharing this SQLite DB."""
+        now = time.time()
+        token = uuid4().hex
+        with self._lock, self._db:
+            inserted = self._db.execute("""INSERT OR IGNORE INTO agent_tool_requests
+                (org_id, owner_id, request_id, input_hash, status, lease_token, lease_until)
+                VALUES (?, ?, ?, ?, 'running', ?, ?)""",
+                (subject.org_id, subject.user_id, request_id, input_hash,
+                 token, now + lease_seconds)).rowcount
+            if inserted:
+                return "claimed", token
+            row = self._db.execute("""SELECT input_hash, status, lease_until
+                FROM agent_tool_requests WHERE org_id = ? AND owner_id = ? AND request_id = ?""",
+                (subject.org_id, subject.user_id, request_id)).fetchone()
+            if row["input_hash"] != input_hash:
+                return "conflict", None
+            if row["status"] == "complete":
+                return "complete", None
+            if row["lease_until"] > now:
+                return "in_progress", None
+            self._db.execute("""UPDATE agent_tool_requests
+                SET lease_token = ?, lease_until = ?
+                WHERE org_id = ? AND owner_id = ? AND request_id = ?""",
+                (token, now + lease_seconds, subject.org_id, subject.user_id,
+                 request_id))
+            return "claimed", token
+
+    def renew_tool_request(self, subject: Subject, request_id: str,
+                           lease_token: str, lease_seconds: float = 45.0) -> bool:
+        with self._lock, self._db:
+            return bool(self._db.execute("""UPDATE agent_tool_requests
+                SET lease_until = ? WHERE org_id = ? AND owner_id = ?
+                AND request_id = ? AND lease_token = ? AND status = 'running'""",
+                (time.time() + lease_seconds, subject.org_id, subject.user_id,
+                 request_id, lease_token)).rowcount)
+
+    def finish_tool_request(self, subject: Subject, request_id: str,
+                            lease_token: str) -> bool:
+        with self._lock, self._db:
+            return bool(self._db.execute("""UPDATE agent_tool_requests
+                SET status = 'complete', lease_until = 0
+                WHERE org_id = ? AND owner_id = ? AND request_id = ?
+                AND lease_token = ? AND status = 'running'""",
+                (subject.org_id, subject.user_id, request_id, lease_token)).rowcount)
+
+    def release_tool_request(self, subject: Subject, request_id: str,
+                             lease_token: str) -> None:
+        with self._lock, self._db:
+            self._db.execute("""DELETE FROM agent_tool_requests
+                WHERE org_id = ? AND owner_id = ? AND request_id = ?
+                AND lease_token = ? AND status = 'running'""",
+                (subject.org_id, subject.user_id, request_id, lease_token))
 
     def get_edit_proposal(self, subject: Subject, proposal_id: str,
                           documents: DocumentRepository) -> dict | None:
@@ -1068,7 +1156,7 @@ def make_file(kind: str, title: str, goal: str, drafts: list[dict], theme: str =
             _slide_label(slide, f"{page_number:02d}", text_left, 0.50,
                          2.05, 1.05, 65 if layout != "focus" else 80, number_color, True)
             _slide_rect(slide, text_left, 1.55, 0.72, 0.06, accent)
-            _slide_label(slide, _slide_fit_label(f"{title} · {goal}", int(text_width * 5.5)), text_left, 1.73,
+            _slide_label(slide, _slide_fit_label(title, int(text_width * 5.5)), text_left, 1.73,
                          text_width, 0.32, 11, muted)
             heading = slide.shapes.title
             heading.left, heading.top = Inches(text_left), Inches(2.20)
@@ -1107,7 +1195,20 @@ def make_file(kind: str, title: str, goal: str, drafts: list[dict], theme: str =
             body.margin_top = Inches(0)
             for index, line in enumerate(lines or [content]):
                 paragraph = body.paragraphs[0] if index == 0 else body.add_paragraph()
-                paragraph.text = line
+                if draft.get("ai_text"):
+                    marker = paragraph.add_run()
+                    marker.text = "•  "
+                    marker.font.name = "Microsoft YaHei"
+                    marker.font.size = SlidePt(body_size)
+                    marker.font.bold = True
+                    marker.font.color.rgb = accent
+                    text_run = paragraph.add_run()
+                    text_run.text = line
+                    text_run.font.name = "Microsoft YaHei"
+                    text_run.font.size = SlidePt(body_size)
+                    text_run.font.color.rgb = ink
+                else:
+                    paragraph.text = line
                 paragraph.level = 0
                 paragraph.alignment = PP_ALIGN.LEFT
                 paragraph_properties = paragraph._p.get_or_add_pPr()

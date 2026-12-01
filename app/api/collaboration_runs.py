@@ -11,6 +11,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from app.api.artifacts import ArtifactRepository, DraftChanged, SourceVersionChanged
 from app.api.collaboration import CollaborationInvalid, CollaborationLimits, CollaborationModel, build_collaboration_graph
 from app.api.documents import DocumentRepository
+from app.agent.react import OpenAIReactModel, ReactModel
 from app.security.policy import Subject
 
 
@@ -34,11 +35,14 @@ class CollaborationRunRepository:
                 owner_id TEXT NOT NULL, request_id TEXT NOT NULL, draft_token TEXT NOT NULL,
                 status TEXT NOT NULL, stage TEXT, error_code TEXT,
                 attempts INTEGER NOT NULL DEFAULT 0,
+                research_mode INTEGER NOT NULL DEFAULT 0,
                 UNIQUE(artifact_id, request_id)
             )""")
             columns = {row["name"] for row in self._db.execute("PRAGMA table_info(collaboration_runs)")}
             if "attempts" not in columns:
                 self._db.execute("ALTER TABLE collaboration_runs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
+            if "research_mode" not in columns:
+                self._db.execute("ALTER TABLE collaboration_runs ADD COLUMN research_mode INTEGER NOT NULL DEFAULT 0")
             self._db.execute("""CREATE INDEX IF NOT EXISTS collaboration_runs_owner
                 ON collaboration_runs(org_id, owner_id, artifact_id)""")
 
@@ -69,13 +73,16 @@ class CollaborationRunRepository:
             return {"id": row["id"], "request_id": row["request_id"], "draft_token": row["draft_token"],
                     "status": row["status"], "stage": row["stage"],
                     "error_code": row["error_code"], "trace": trace,
+                    "research_mode": bool(row["research_mode"]),
                     "attempts": row["attempts"], "max_attempts": self._limits.max_attempts,
                     "can_retry": row["status"] == "failed" and row["attempts"] < self._limits.max_attempts}
 
     def execute(self, subject: Subject, artifact_id: str, artifacts: ArtifactRepository,
                 documents: DocumentRepository, model: CollaborationModel,
                 draft_token: str, request_id: str,
-                presentation_style: str | None = None) -> dict | None:
+                presentation_style: str | None = None,
+                *, enable_agentic_research: bool = False,
+                research_model: ReactModel | None = None) -> dict | None:
         item = artifacts.get(subject, artifact_id, documents)
         if item is None:
             return None
@@ -93,11 +100,16 @@ class CollaborationRunRepository:
                 if item["status"] != "pending" or item["draft_token"] != draft_token:
                     raise DraftChanged()
                 run_id = uuid4().hex
+                research_mode = bool(
+                    enable_agentic_research and item["kind"] == "docx"
+                    and item["mode"] == "standard" and 2 <= len(item["source_ids"]) <= 3
+                    and len(item["section_drafts"]) == 1)
                 with self._db:
                     self._db.execute("""INSERT INTO collaboration_runs
-                        (id, artifact_id, org_id, owner_id, request_id, draft_token, status)
-                        VALUES (?, ?, ?, ?, ?, ?, 'pending')""",
-                        (run_id, artifact_id, subject.org_id, subject.user_id, request_id, draft_token))
+                        (id, artifact_id, org_id, owner_id, request_id, draft_token, status, research_mode)
+                        VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)""",
+                        (run_id, artifact_id, subject.org_id, subject.user_id, request_id, draft_token,
+                         int(research_mode)))
                 row = self._latest(subject, artifact_id)
             if row["status"] == "completed":
                 return artifacts.get(subject, artifact_id, documents)
@@ -108,10 +120,23 @@ class CollaborationRunRepository:
             with self._db:
                 self._db.execute("UPDATE collaboration_runs SET attempts = attempts + 1, status = 'pending' WHERE id = ?",
                                  (row["id"],))
+            item = item | {"agentic_research": bool(row["research_mode"])}
+            if row["research_mode"] and research_model is None:
+                try:
+                    research_model = OpenAIReactModel(allowed_tools=frozenset({"search"}))
+                except Exception as exc:
+                    with self._db:
+                        self._db.execute("""UPDATE collaboration_runs SET status = 'failed',
+                            stage = 'research', error_code = ? WHERE id = ?""",
+                            (type(exc).__name__, row["id"]))
+                    raise
             config = {"configurable": {"thread_id": row["id"]}}
             with self._saver() as saver:
                 graph = build_collaboration_graph(model, checkpointer=saver,
-                                                  interrupt_before=["supervisor"], limits=self._limits)
+                                                  interrupt_before=["supervisor"], limits=self._limits,
+                                                  research_subject=subject,
+                                                  research_documents=documents,
+                                                  research_model=research_model)
                 try:
                     snapshot = graph.get_state(config)
                     if not snapshot.values:

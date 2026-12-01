@@ -8,6 +8,7 @@
     "build": "vue-tsc --noEmit && vite build",
     "test:markdown": "node scripts/check-answer-markdown.mjs",
     "test:document-actions": "node scripts/check-document-actions.mjs",
+    "test:session-expiry": "node scripts/check-session-expiry.mjs",
     "preview": "vite preview --host 0.0.0.0"
   },
   "dependencies": {

@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 from openai import OpenAI
 
 
-# Project root
+# 项目根目录 D:\enterprise-agent
 BASE_DIR = Path(__file__).resolve().parents[2]
 
 # 加载项目根目录的 .env

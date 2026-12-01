@@ -423,6 +423,17 @@ class PgConversationRepository:
                 return None
             turns = self.connection.execute(
                 "SELECT question, mode, answer_json FROM conversation_turns "
-                "WHERE conversation_id = %s ORDER BY id LIMIT 100",
+                "WHERE conversation_id = %s ORDER BY id DESC LIMIT 100",
                 (conversation_id,)).fetchall()
+            turns = list(reversed(turns))
         return render_conversation(row, turns, subject, documents, artifacts)
+
+    def general_context(self, subject: Subject, conversation_id: str) -> list[dict]:
+        with self._lock:
+            rows = self.connection.execute("""SELECT t.question, t.answer_json FROM conversation_turns t
+                JOIN conversations c ON c.id = t.conversation_id
+                WHERE c.id = %s AND c.org_id = %s AND c.owner_id = %s AND t.mode = 'general'
+                ORDER BY t.id DESC LIMIT 1000""",
+                (conversation_id, subject.org_id, subject.user_id)).fetchall()
+        return [{"question": row["question"], "mode": "general",
+                 "answer": json.loads(row["answer_json"])} for row in reversed(rows)]

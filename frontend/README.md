@@ -1,17 +1,10 @@
 # 知序前端
 
-Vue 3、TypeScript 和 Vite 实现的企业 Agent 工作台。登录后的资料、问答、会议室及文档/PPT 操作调用后端 API；界面演示入口使用合成数据。
+Vue 3 + TypeScript + Vite 的企业 Agent 工作台前端。当前使用明确标记的演示数据，未接入真实登录、权限、上传、问答或文件导出服务。
 
 ```bash
-npm ci
+npm install
 npm run dev
 ```
 
-默认访问 <http://localhost:5173/>；开发服务器将 `/api` 代理到 `http://127.0.0.1:8000`。构建与基础展示检查：
-
-```bash
-npm run test:markdown
-npm run build
-```
-
-前端筛选和按钮状态只改善交互，权限与来源版本由服务端核验。
+构建检查：`npm run build`。后续接入后端时以 `docs/overall_development_guide.md` 的 API 与授权边界为准；前端筛选不能代替服务端鉴权。

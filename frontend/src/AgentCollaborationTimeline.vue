@@ -10,14 +10,16 @@ const props = defineProps<{
   available: boolean
 }>()
 
-const stages = [
+const currentRun = computed(() => props.run?.draft_token === props.artifact?.draft_token ? props.run : undefined)
+const hasResearch = computed(() => Boolean(currentRun.value?.research_mode ||
+  props.artifact?.collaboration_trace?.some(step => step.agent === 'research')))
+const stages = computed(() => [
   { key: 'supervisor', name: '规划 Agent', task: '确定各章节的整理重点' },
-  { key: 'knowledge', name: '证据 Agent', task: '从已授权摘录中选逐字引句' },
+  ...(hasResearch.value ? [{ key: 'research', name: '检索 Worker', task: '在选定资料内自主检索并核对引句' }] : []),
+  { key: 'knowledge', name: hasResearch.value ? '证据交接' : '证据 Agent', task: hasResearch.value ? '将已核验引句交给撰写环节' : '从已授权摘录中选逐字引句' },
   { key: 'document', name: '撰写 Agent', task: '依据引句生成待核对建议' },
   { key: 'validator', name: '程序校验', task: '检查引句、章节和输出结构' }
-] as const
-
-const currentRun = computed(() => props.run?.draft_token === props.artifact?.draft_token ? props.run : undefined)
+])
 const failureReason = computed(() => {
   switch (currentRun.value?.error_code) {
     case 'MODEL_UNSUPPORTED_QUOTE': return '模型所选引句与资料原文不一致，已停止生成'
@@ -29,6 +31,8 @@ const failureReason = computed(() => {
     case 'COLLABORATION_CALL_BUDGET_EXCEEDED': return '本次生成达到模型调用上限'
     case 'COLLABORATION_INPUT_TOO_LARGE': return '来源摘录过长，请减少资料或章节'
     case 'COLLABORATION_TIME_BUDGET_EXCEEDED': return '本次生成超过时间上限'
+    case 'RESEARCH_NO_EVIDENCE': return '检索 Worker 未找到足够的授权依据'
+    case 'RESEARCH_SOURCE_UNAVAILABLE': return '检索期间资料权限或版本发生变化'
     default: return currentRun.value?.error_code ? '模型服务或校验过程异常' : ''
   }
 })
@@ -53,6 +57,8 @@ function stageResult(step: CollaborationStep): string {
     return Array.isArray(output.source_ids)
       ? `已选 ${output.source_ids.length} 份来源、规划 ${output.focus.length} 节重点`
       : `已规划 ${output.focus.length} 节重点`
+  if (step.agent === 'research' && typeof output.evidence_count === 'number')
+    return `已核验 ${output.evidence_count} 条证据 · ${step.model_calls ?? 0} 次模型判断`
   if (step.agent === 'knowledge') {
     if (Array.isArray(output.evidence))
       return `已选 ${output.evidence.reduce<number>((sum, section) => sum + (Array.isArray(section) ? section.length : 0), 0)} 条引句`
@@ -75,10 +81,10 @@ const runStatus = computed(() => {
   if (props.artifact.source_status !== 'current') return '来源已变化，需更新草稿'
   if (props.running) return '协作运行中，完成后显示交接结果'
   if (currentRun.value?.status === 'failed') {
-    const failed = stages.find(stage => stage.key === currentRun.value?.stage)
+    const failed = stages.value.find(stage => stage.key === currentRun.value?.stage)
     return `${failed?.name ?? '保存草稿'}失败 · ${failureReason.value} · 已尝试 ${currentRun.value.attempts}/${currentRun.value.max_attempts} 次`
   }
-  if (trace.value.length === stages.length)
+  if (trace.value.length === stages.value.length)
     return props.artifact.kind === 'pptx' ? 'PPT 初稿已生成，仍需人工核对' : '协作已完成，建议仍需人工核对'
   if (!props.available) return '未配置协作模型'
   return props.artifact.kind === 'pptx' ? '待运行 · 点击生成 AI 初稿' : '待运行 · 点击 AI 协作整理'
@@ -89,7 +95,7 @@ const runStatus = computed(() => {
   <section class="agent-timeline" aria-label="AI 协作流程">
     <div class="agent-timeline-heading">
       <strong>AI 协作流程</strong>
-      <span>固定顺序 · 3 个模型角色 + 程序校验</span>
+      <span>{{ hasResearch ? '复杂任务 · 检索 Worker + 结构化交接' : '固定顺序 · 3 个模型角色 + 程序校验' }}</span>
     </div>
     <p class="agent-timeline-status" :class="{ failed: currentRun?.status === 'failed', complete: currentRun?.status !== 'failed' && trace.length === stages.length }" role="status">{{ runStatus }}</p>
     <ol class="agent-stages">

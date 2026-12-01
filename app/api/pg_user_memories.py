@@ -11,15 +11,22 @@ from psycopg import sql
 from psycopg.rows import dict_row
 
 from app.api.user_memories import MEMORY_KINDS, _task_continues, _task_topic
+from app.api.memory_scope import (MAX_SCOPED_FACTS_PER_KIND, SCOPED_KINDS,
+                                  explicitly_replaced_auto_ids, memory_scope,
+                                  scoped_memory_id)
+from app.api.memory_source_chain import add_source, remove_source, sources
+from app.api.memory_episodes import (EPISODE_LIFETIME_DAYS, MAX_EPISODES_PER_OWNER,
+                                     durable_episode_candidate, episode_id)
 from app.security.policy import Subject
 
 
 SCHEMA_VERSION = 1
-QUEUE_SCHEMA_VERSION = 6
+QUEUE_SCHEMA_VERSION = 11
 MAX_JOB_ATTEMPTS = 3
 FAILURE_CODES = frozenset(("model_timeout", "model_unavailable", "model_rate_limited",
                            "model_auth_failed", "model_invalid", "memory_write_failed"))
-FACT_LIFETIMES = {"role": 180, "task": 30, "answer_preference": 365}
+FACT_LIFETIMES = {"role": 180, "task": 30, "answer_preference": 365,
+                  "project_decision": 180, "work_rule": 180}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS memory_schema_version (
     version integer PRIMARY KEY CHECK (version = 1)
@@ -27,7 +34,7 @@ CREATE TABLE IF NOT EXISTS memory_schema_version (
 INSERT INTO memory_schema_version(version) VALUES (1) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS memory_fact (
     org_id text NOT NULL, owner_id text NOT NULL,
-    kind text NOT NULL CHECK (kind IN ('role', 'task', 'answer_preference')),
+    kind text NOT NULL CHECK (kind IN ('role', 'task', 'answer_preference', 'project_decision', 'work_rule')),
     value text NOT NULL CHECK (length(value) BETWEEN 1 AND 160),
     origin text NOT NULL CHECK (origin IN ('manual', 'auto')),
     source_conversation_id text,
@@ -65,7 +72,7 @@ CREATE INDEX IF NOT EXISTS memory_job_ready
     ON memory_job(state, available_at, created_at);
 CREATE TABLE IF NOT EXISTS memory_job_effect (
     job_id text NOT NULL REFERENCES memory_job(id) ON DELETE CASCADE,
-    kind text NOT NULL CHECK (kind IN ('role', 'task', 'answer_preference')),
+    kind text NOT NULL CHECK (kind IN ('role', 'task', 'answer_preference', 'project_decision', 'work_rule')),
     PRIMARY KEY (job_id, kind)
 );
 CREATE TABLE IF NOT EXISTS memory_job_failure (
@@ -80,7 +87,7 @@ CREATE INDEX IF NOT EXISTS memory_job_failure_owner
 QUEUE_V2 = """
 CREATE TABLE IF NOT EXISTS memory_fact_guard (
     org_id text NOT NULL, owner_id text NOT NULL,
-    kind text NOT NULL CHECK (kind IN ('role', 'task', 'answer_preference')),
+    kind text NOT NULL CHECK (kind IN ('role', 'task', 'answer_preference', 'project_decision', 'work_rule')),
     cutoff_at timestamptz NOT NULL,
     PRIMARY KEY (org_id, owner_id, kind)
 );
@@ -98,7 +105,7 @@ CREATE TABLE IF NOT EXISTS memory_source (
 QUEUE_V4 = """
 CREATE TABLE IF NOT EXISTS memory_suggestion (
     id text PRIMARY KEY, org_id text NOT NULL, owner_id text NOT NULL,
-    kind text NOT NULL CHECK (kind IN ('role', 'task', 'answer_preference')),
+    kind text NOT NULL CHECK (kind IN ('role', 'task', 'answer_preference', 'project_decision', 'work_rule')),
     value text NOT NULL CHECK (length(value) BETWEEN 1 AND 160),
     source_conversation_id text NOT NULL, source_text text NOT NULL,
     created_at timestamptz NOT NULL,
@@ -121,6 +128,73 @@ CREATE TABLE IF NOT EXISTS memory_enqueue_receipt (
 );
 CREATE INDEX IF NOT EXISTS memory_enqueue_receipt_source
     ON memory_enqueue_receipt(org_id, owner_id, source_conversation_id);
+"""
+
+QUEUE_V7 = """
+ALTER TABLE memory_fact DROP CONSTRAINT IF EXISTS memory_fact_kind_check;
+ALTER TABLE memory_fact ADD CONSTRAINT memory_fact_kind_check
+    CHECK (kind IN ('role', 'task', 'answer_preference', 'project_decision', 'work_rule'));
+ALTER TABLE memory_job_effect DROP CONSTRAINT IF EXISTS memory_job_effect_kind_check;
+ALTER TABLE memory_job_effect ADD CONSTRAINT memory_job_effect_kind_check
+    CHECK (kind IN ('role', 'task', 'answer_preference', 'project_decision', 'work_rule'));
+ALTER TABLE memory_fact_guard DROP CONSTRAINT IF EXISTS memory_fact_guard_kind_check;
+ALTER TABLE memory_fact_guard ADD CONSTRAINT memory_fact_guard_kind_check
+    CHECK (kind IN ('role', 'task', 'answer_preference', 'project_decision', 'work_rule'));
+ALTER TABLE memory_suggestion DROP CONSTRAINT IF EXISTS memory_suggestion_kind_check;
+ALTER TABLE memory_suggestion ADD CONSTRAINT memory_suggestion_kind_check
+    CHECK (kind IN ('role', 'task', 'answer_preference', 'project_decision', 'work_rule'));
+"""
+
+QUEUE_V8 = """
+CREATE TABLE IF NOT EXISTS memory_scoped_fact (
+    id text NOT NULL, org_id text NOT NULL, owner_id text NOT NULL,
+    kind text NOT NULL CHECK (kind IN ('project_decision', 'work_rule')),
+    scope_key text NOT NULL, value text NOT NULL CHECK (length(value) BETWEEN 1 AND 160),
+    evidence_status text NOT NULL CHECK (evidence_status IN ('user_stated', 'manual_confirmed')),
+    origin text NOT NULL CHECK (origin IN ('auto', 'manual')),
+    source_conversation_id text,
+    created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
+    expires_at timestamptz,
+    PRIMARY KEY (org_id, owner_id, id),
+    CHECK (origin <> 'auto' OR source_conversation_id IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS memory_scoped_source ON memory_scoped_fact
+    (org_id, owner_id, source_conversation_id) WHERE origin = 'auto';
+"""
+
+QUEUE_V9 = """
+CREATE TABLE IF NOT EXISTS memory_episode (
+    id text NOT NULL, org_id text NOT NULL, owner_id text NOT NULL,
+    scope_key text NOT NULL, value text NOT NULL CHECK (length(value) BETWEEN 1 AND 200),
+    source_conversation_id text NOT NULL, created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL, expires_at timestamptz NOT NULL,
+    PRIMARY KEY (org_id, owner_id, id)
+);
+CREATE INDEX IF NOT EXISTS memory_episode_source ON memory_episode
+    (org_id, owner_id, source_conversation_id);
+"""
+
+QUEUE_V10 = """
+ALTER TABLE memory_scoped_fact ADD COLUMN IF NOT EXISTS
+    lifecycle_state text NOT NULL DEFAULT 'active';
+ALTER TABLE memory_scoped_fact ADD COLUMN IF NOT EXISTS superseded_by text;
+ALTER TABLE memory_scoped_fact ADD COLUMN IF NOT EXISTS invalidated_at timestamptz;
+ALTER TABLE memory_scoped_fact DROP CONSTRAINT IF EXISTS memory_scoped_lifecycle_state_check;
+ALTER TABLE memory_scoped_fact ADD CONSTRAINT memory_scoped_lifecycle_state_check
+    CHECK (lifecycle_state IN ('active', 'superseded'));
+"""
+
+QUEUE_V11 = """
+ALTER TABLE memory_fact ADD COLUMN IF NOT EXISTS
+    source_conversation_ids jsonb NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE memory_scoped_fact ADD COLUMN IF NOT EXISTS
+    source_conversation_ids jsonb NOT NULL DEFAULT '[]'::jsonb;
+UPDATE memory_fact SET source_conversation_ids = jsonb_build_array(source_conversation_id)
+    WHERE origin = 'auto' AND source_conversation_id IS NOT NULL
+      AND source_conversation_ids = '[]'::jsonb;
+UPDATE memory_scoped_fact SET source_conversation_ids = jsonb_build_array(source_conversation_id)
+    WHERE origin = 'auto' AND source_conversation_id IS NOT NULL
+      AND source_conversation_ids = '[]'::jsonb;
 """
 
 
@@ -193,12 +267,74 @@ class PgUserMemoryRepository:
                 self.connection.execute("""ALTER TABLE memory_queue_schema_version
                     ADD CONSTRAINT memory_queue_schema_version_version_check CHECK (version = 6)""")
                 queue_versions = [6]
+            if queue_versions == [6]:
+                self.connection.execute(QUEUE_V7)
+                self.connection.execute("""ALTER TABLE memory_queue_schema_version
+                    DROP CONSTRAINT IF EXISTS memory_queue_schema_version_version_check""")
+                self.connection.execute("UPDATE memory_queue_schema_version SET version = 7")
+                self.connection.execute("""ALTER TABLE memory_queue_schema_version
+                    ADD CONSTRAINT memory_queue_schema_version_version_check CHECK (version = 7)""")
+                queue_versions = [7]
+            if queue_versions == [7]:
+                self.connection.execute(QUEUE_V8)
+                old_scoped = self.connection.execute("""SELECT org_id, owner_id, kind,
+                    value, origin, source_conversation_id, created_at, updated_at, expires_at
+                    FROM memory_fact WHERE kind IN ('project_decision', 'work_rule')
+                    FOR UPDATE""").fetchall()
+                for old in old_scoped:
+                    self.connection.execute("""INSERT INTO memory_scoped_fact
+                        (id, org_id, owner_id, kind, scope_key, value, evidence_status,
+                         origin, source_conversation_id, created_at, updated_at, expires_at)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        ON CONFLICT DO NOTHING""",
+                        (scoped_memory_id(old["kind"], old["value"]), old["org_id"],
+                         old["owner_id"], old["kind"], memory_scope(old["value"]),
+                         old["value"], "manual_confirmed" if old["origin"] == "manual"
+                         else "user_stated", old["origin"], old["source_conversation_id"],
+                         old["created_at"], old["updated_at"], old["expires_at"]))
+                if old_scoped:
+                    self.connection.execute("""DELETE FROM memory_fact
+                        WHERE kind IN ('project_decision', 'work_rule')""")
+                self.connection.execute("""ALTER TABLE memory_queue_schema_version
+                    DROP CONSTRAINT IF EXISTS memory_queue_schema_version_version_check""")
+                self.connection.execute("UPDATE memory_queue_schema_version SET version = 8")
+                self.connection.execute("""ALTER TABLE memory_queue_schema_version
+                    ADD CONSTRAINT memory_queue_schema_version_version_check CHECK (version = 8)""")
+                queue_versions = [8]
+            if queue_versions == [8]:
+                self.connection.execute(QUEUE_V9)
+                self.connection.execute("""ALTER TABLE memory_queue_schema_version
+                    DROP CONSTRAINT IF EXISTS memory_queue_schema_version_version_check""")
+                self.connection.execute("UPDATE memory_queue_schema_version SET version = 9")
+                self.connection.execute("""ALTER TABLE memory_queue_schema_version
+                    ADD CONSTRAINT memory_queue_schema_version_version_check CHECK (version = 9)""")
+                queue_versions = [9]
+            if queue_versions == [9]:
+                self.connection.execute(QUEUE_V10)
+                self.connection.execute("""ALTER TABLE memory_queue_schema_version
+                    DROP CONSTRAINT IF EXISTS memory_queue_schema_version_version_check""")
+                self.connection.execute("UPDATE memory_queue_schema_version SET version = 10")
+                self.connection.execute("""ALTER TABLE memory_queue_schema_version
+                    ADD CONSTRAINT memory_queue_schema_version_version_check CHECK (version = 10)""")
+                queue_versions = [10]
+            if queue_versions == [10]:
+                self.connection.execute(QUEUE_V11)
+                self.connection.execute("""ALTER TABLE memory_queue_schema_version
+                    DROP CONSTRAINT IF EXISTS memory_queue_schema_version_version_check""")
+                self.connection.execute("UPDATE memory_queue_schema_version SET version = 11")
+                self.connection.execute("""ALTER TABLE memory_queue_schema_version
+                    ADD CONSTRAINT memory_queue_schema_version_version_check CHECK (version = 11)""")
+                queue_versions = [11]
             if queue_versions != [QUEUE_SCHEMA_VERSION]:
                 raise RuntimeError("UNSUPPORTED_MEMORY_QUEUE_SCHEMA_VERSION")
             self.connection.execute(QUEUE_V2)
             self.connection.execute(QUEUE_V3)
             self.connection.execute(QUEUE_V4)
             self.connection.execute(QUEUE_V6)
+            self.connection.execute(QUEUE_V8)
+            self.connection.execute(QUEUE_V9)
+            self.connection.execute(QUEUE_V10)
+            self.connection.execute(QUEUE_V11)
 
     def check_schema(self) -> None:
         """Fail startup on an unprepared or unsupported database without DDL."""
@@ -250,22 +386,47 @@ class PgUserMemoryRepository:
     def _api_row(row: dict) -> dict:
         """Match the SQLite repository's ISO-8601 response field types."""
         item = dict(row)
-        for key in ("created_at", "updated_at", "expires_at", "failed_at"):
+        for key in ("created_at", "updated_at", "expires_at", "invalidated_at", "failed_at"):
             if isinstance(item.get(key), datetime):
                 item[key] = item[key].isoformat(timespec="microseconds")
         return item
 
     def list_for(self, subject: Subject) -> list[dict]:
         rows = self.connection.execute("""SELECT kind, value, origin, source_conversation_id,
+            source_conversation_ids,
             created_at, updated_at, expires_at, version FROM memory_fact
             WHERE org_id = %s AND owner_id = %s
               AND (expires_at IS NULL OR expires_at > now()) ORDER BY kind""",
             (subject.org_id, subject.user_id)).fetchall()
-        return [self._api_row(row) for row in rows]
+        scoped = self.connection.execute("""SELECT id, kind, scope_key, value,
+            evidence_status, origin, source_conversation_id, source_conversation_ids, created_at,
+            updated_at, expires_at FROM memory_scoped_fact
+            WHERE org_id = %s AND owner_id = %s
+              AND lifecycle_state = 'active'
+              AND (expires_at IS NULL OR expires_at > now())
+            ORDER BY kind, updated_at DESC LIMIT 40""",
+            (subject.org_id, subject.user_id)).fetchall()
+        return [{**self._api_row(row), "source_conversation_ids": list(sources(
+                    row["source_conversation_ids"], row["source_conversation_id"]
+                    if row["origin"] == "auto" else None))} for row in rows + scoped]
+
+    def list_superseded_for(self, subject: Subject) -> list[dict]:
+        rows = self.connection.execute("""SELECT id, kind, scope_key, value,
+            evidence_status, origin, source_conversation_id, source_conversation_ids, created_at,
+            updated_at, expires_at, lifecycle_state, superseded_by, invalidated_at
+            FROM memory_scoped_fact WHERE org_id = %s AND owner_id = %s
+              AND lifecycle_state = 'superseded'
+            ORDER BY updated_at DESC LIMIT 40""",
+            (subject.org_id, subject.user_id)).fetchall()
+        return [{**self._api_row(row), "source_conversation_ids": list(sources(
+                    row["source_conversation_ids"], row["source_conversation_id"]
+                    if row["origin"] == "auto" else None))} for row in rows]
 
     def upsert(self, subject: Subject, kind: str, value: str) -> dict:
         if kind not in MEMORY_KINDS or not value.strip() or len(value.strip()) > 160:
             raise ValueError("INVALID_MEMORY_FACT")
+        if kind in SCOPED_KINDS:
+            return self._upsert_scoped(subject, kind, value.strip())
         now = datetime.now(timezone.utc)
         with self.connection.transaction():
             self._guard_fact(subject.org_id, subject.user_id, kind)
@@ -274,11 +435,42 @@ class PgUserMemoryRepository:
                 VALUES (%s, %s, %s, %s, 'manual', %s, %s)
                 ON CONFLICT (org_id, owner_id, kind) DO UPDATE SET
                     value = excluded.value, origin = 'manual',
-                    source_conversation_id = NULL, expires_at = NULL,
+                    source_conversation_id = NULL,
+                    source_conversation_ids = '[]'::jsonb, expires_at = NULL,
                     updated_at = excluded.updated_at, version = memory_fact.version + 1
                 RETURNING kind, value, origin, source_conversation_id,
                           created_at, updated_at, expires_at, version""",
                 (subject.org_id, subject.user_id, kind, value.strip(), now, now)).fetchone()
+        return self._api_row(row)
+
+    def _upsert_scoped(self, subject: Subject, kind: str, value: str) -> dict:
+        fact_id = scoped_memory_id(kind, value)
+        with self.connection.transaction():
+            self._guard_fact(subject.org_id, subject.user_id, kind)
+            existing = self.connection.execute("""SELECT lifecycle_state FROM memory_scoped_fact
+                WHERE org_id = %s AND owner_id = %s AND id = %s FOR UPDATE""",
+                (subject.org_id, subject.user_id, fact_id)).fetchone()
+            if not existing or existing["lifecycle_state"] != "active":
+                total = self.connection.execute("""SELECT COUNT(*) AS total
+                    FROM memory_scoped_fact WHERE org_id = %s AND owner_id = %s
+                    AND kind = %s AND lifecycle_state = 'active'""",
+                    (subject.org_id, subject.user_id, kind)).fetchone()["total"]
+                if total >= MAX_SCOPED_FACTS_PER_KIND:
+                    raise ValueError("MEMORY_SCOPE_LIMIT")
+            row = self.connection.execute("""INSERT INTO memory_scoped_fact
+                (id, org_id, owner_id, kind, scope_key, value, evidence_status,
+                 origin, created_at, updated_at)
+                VALUES (%s, %s, %s, %s, %s, %s, 'manual_confirmed', 'manual', now(), now())
+                ON CONFLICT (org_id, owner_id, id) DO UPDATE SET
+                    evidence_status = 'manual_confirmed', origin = 'manual',
+                    source_conversation_id = NULL,
+                    source_conversation_ids = '[]'::jsonb, expires_at = NULL,
+                    lifecycle_state = 'active', superseded_by = NULL,
+                    invalidated_at = NULL,
+                    updated_at = excluded.updated_at
+                RETURNING id, kind, scope_key, value, evidence_status, origin,
+                          source_conversation_id, created_at, updated_at, expires_at""",
+                (fact_id, subject.org_id, subject.user_id, kind, memory_scope(value), value)).fetchone()
         return self._api_row(row)
 
     def delete(self, subject: Subject, kind: str) -> None:
@@ -286,6 +478,19 @@ class PgUserMemoryRepository:
             raise ValueError("INVALID_MEMORY_KIND")
         with self.connection.transaction():
             self._guard_fact(subject.org_id, subject.user_id, kind)
+            if kind in SCOPED_KINDS:
+                for scoped in self.connection.execute("""SELECT value FROM memory_scoped_fact
+                    WHERE org_id = %s AND owner_id = %s AND kind = %s FOR UPDATE""",
+                    (subject.org_id, subject.user_id, kind)).fetchall():
+                    fingerprint = hashlib.sha256(
+                        f"{kind}\0{scoped['value'].strip().casefold()}".encode()).hexdigest()
+                    self.connection.execute("""INSERT INTO memory_suppression
+                        (org_id, owner_id, fingerprint) VALUES (%s, %s, %s)
+                        ON CONFLICT DO NOTHING""",
+                        (subject.org_id, subject.user_id, fingerprint))
+                self.connection.execute("""DELETE FROM memory_scoped_fact
+                    WHERE org_id = %s AND owner_id = %s AND kind = %s""",
+                    (subject.org_id, subject.user_id, kind))
             row = self.connection.execute("""SELECT value FROM memory_fact
                 WHERE org_id = %s AND owner_id = %s AND kind = %s FOR UPDATE""",
                 (subject.org_id, subject.user_id, kind)).fetchone()
@@ -299,6 +504,27 @@ class PgUserMemoryRepository:
             self.connection.execute("""DELETE FROM memory_fact
                 WHERE org_id = %s AND owner_id = %s AND kind = %s""",
                 (subject.org_id, subject.user_id, kind))
+
+    def delete_scoped(self, subject: Subject, kind: str, fact_id: str) -> bool:
+        if kind not in SCOPED_KINDS:
+            return False
+        with self.connection.transaction():
+            self._guard_fact(subject.org_id, subject.user_id, kind)
+            row = self.connection.execute("""SELECT value FROM memory_scoped_fact
+                WHERE org_id = %s AND owner_id = %s AND kind = %s AND id = %s FOR UPDATE""",
+                (subject.org_id, subject.user_id, kind, fact_id)).fetchone()
+            if row is None:
+                return False
+            fingerprint = hashlib.sha256(
+                f"{kind}\0{row['value'].strip().casefold()}".encode()).hexdigest()
+            self.connection.execute("""INSERT INTO memory_suppression
+                (org_id, owner_id, fingerprint) VALUES (%s, %s, %s)
+                ON CONFLICT DO NOTHING""",
+                (subject.org_id, subject.user_id, fingerprint))
+            self.connection.execute("""DELETE FROM memory_scoped_fact WHERE org_id = %s
+                AND owner_id = %s AND kind = %s AND id = %s""",
+                (subject.org_id, subject.user_id, kind, fact_id))
+        return True
 
     def register_source(self, subject: Subject, conversation_id: str) -> bool:
         """Lab-only source registration; the future API must verify the real conversation."""
@@ -369,16 +595,40 @@ class PgUserMemoryRepository:
                 AND owner_id = %s AND source_conversation_id = %s""", scope)
             self.connection.execute("""DELETE FROM memory_suggestion WHERE org_id = %s
                 AND owner_id = %s AND source_conversation_id = %s""", scope)
-            kinds = self.connection.execute("""SELECT kind FROM memory_fact
-                WHERE org_id = %s AND owner_id = %s AND origin = 'auto'
-                AND source_conversation_id = %s""", scope).fetchall()
-            for item in kinds:
-                self._guard_fact(subject.org_id, subject.user_id, item["kind"])
-            result = self.connection.execute("""DELETE FROM memory_fact
-                WHERE org_id = %s AND owner_id = %s AND origin = 'auto'
-                  AND source_conversation_id = %s""",
-                scope)
-        return True, result.rowcount
+            facts = self.connection.execute("""SELECT kind, source_conversation_id,
+                source_conversation_ids FROM memory_fact WHERE org_id = %s
+                AND owner_id = %s AND origin = 'auto' FOR UPDATE""",
+                scope[:2]).fetchall()
+            scoped = self.connection.execute("""SELECT id, kind, source_conversation_id,
+                source_conversation_ids FROM memory_scoped_fact WHERE org_id = %s
+                AND owner_id = %s AND origin = 'auto' FOR UPDATE""",
+                scope[:2]).fetchall()
+            affected = [("memory_fact", row) for row in facts] + [
+                ("memory_scoped_fact", row) for row in scoped]
+            affected = [(table, row) for table, row in affected if conversation_id in
+                        sources(row["source_conversation_ids"], row["source_conversation_id"])]
+            for kind in {row["kind"] for _, row in affected}:
+                self._guard_fact(subject.org_id, subject.user_id, kind)
+            removed = 0
+            for table, row in affected:
+                remaining = remove_source(row["source_conversation_ids"], conversation_id,
+                                          row["source_conversation_id"])
+                identifier = row["kind"] if table == "memory_fact" else row["id"]
+                column = "kind" if table == "memory_fact" else "id"
+                if remaining:
+                    self.connection.execute(f"""UPDATE {table} SET source_conversation_id = %s,
+                        source_conversation_ids = %s::jsonb WHERE org_id = %s
+                        AND owner_id = %s AND {column} = %s AND origin = 'auto'""",
+                        (remaining[-1], json.dumps(remaining), subject.org_id,
+                         subject.user_id, identifier))
+                else:
+                    removed += self.connection.execute(f"""DELETE FROM {table}
+                        WHERE org_id = %s AND owner_id = %s AND {column} = %s
+                        AND origin = 'auto'""",
+                        (subject.org_id, subject.user_id, identifier)).rowcount
+            episode_result = self.connection.execute("""DELETE FROM memory_episode
+                WHERE org_id = %s AND owner_id = %s AND source_conversation_id = %s""", scope)
+        return True, removed + episode_result.rowcount
 
     def delete_source(self, subject: Subject, conversation_id: str) -> bool:
         return self._delete_source(subject, conversation_id)[0]
@@ -457,6 +707,11 @@ class PgUserMemoryRepository:
                 WHERE org_id = %s AND owner_id = %s AND kind = %s AND value = %s
                 AND (expires_at IS NULL OR expires_at > now())""",
                 (subject.org_id, subject.user_id, kind, value)).fetchone():
+                return
+            if kind in SCOPED_KINDS and self.connection.execute("""SELECT 1
+                FROM memory_scoped_fact WHERE org_id = %s AND owner_id = %s AND id = %s
+                AND (expires_at IS NULL OR expires_at > now())""",
+                (subject.org_id, subject.user_id, scoped_memory_id(kind, value))).fetchone():
                 return
             fingerprint = hashlib.sha256(
                 f"{kind}\0{value.strip().casefold()}".encode()).hexdigest()
@@ -659,7 +914,7 @@ class PgUserMemoryRepository:
     def apply_auto_fact(self, job_id: str, lease_token: str,
                         kind: str, value: str) -> dict | None:
         """Commit one quoted fact only while its claim and owner setting remain valid."""
-        from app.api.memory_suggestions import eligible_auto_memory_text
+        from app.api.memory_suggestions import durable_memory_candidate
 
         if (kind not in MEMORY_KINDS or not isinstance(value, str) or not value.strip()
                 or len(value.strip()) > 160
@@ -689,7 +944,7 @@ class PgUserMemoryRepository:
             if (not job or job["state"] != "running" or job["lease_token"] != lease_token
                     or not job["lease_active"]
                     or value not in job["question"]
-                    or not eligible_auto_memory_text(job["question"])):
+                    or not durable_memory_candidate(kind, value, job["question"])):
                 return None
             cutoff = self._lock_guard(job["org_id"], job["owner_id"], kind)
             if job["created_at"] <= cutoff:
@@ -699,12 +954,88 @@ class PgUserMemoryRepository:
                 WHERE org_id = %s AND owner_id = %s AND fingerprint = %s""",
                 (job["org_id"], job["owner_id"], fingerprint)).fetchone():
                 return None
-            existing = self.connection.execute("""SELECT origin, value, updated_at FROM memory_fact
+            if kind in SCOPED_KINDS:
+                fact_id = scoped_memory_id(kind, value)
+                existing_scoped = self.connection.execute("""SELECT origin, updated_at,
+                    lifecycle_state, source_conversation_id, source_conversation_ids
+                    FROM memory_scoped_fact WHERE org_id = %s AND owner_id = %s
+                    AND id = %s FOR UPDATE""",
+                    (job["org_id"], job["owner_id"], fact_id)).fetchone()
+                if (existing_scoped and (existing_scoped["origin"] == "manual"
+                        or existing_scoped["lifecycle_state"] != "active")):
+                    return None
+                old_facts = self.connection.execute("""SELECT id, kind, scope_key,
+                    value, origin, updated_at FROM memory_scoped_fact
+                    WHERE org_id = %s AND owner_id = %s AND kind = 'project_decision'
+                      AND lifecycle_state = 'active'
+                      AND (expires_at IS NULL OR expires_at > now()) FOR UPDATE""",
+                    (job["org_id"], job["owner_id"])).fetchall() if kind == "project_decision" else []
+                named_replacements = set(explicitly_replaced_auto_ids(value, old_facts))
+                if any(old["id"] in named_replacements
+                       and old["updated_at"] >= job["created_at"] for old in old_facts):
+                    return None
+                replacements = {old["id"] for old in old_facts if old["id"] in named_replacements
+                                and old["updated_at"] < job["created_at"]}
+                if not existing_scoped:
+                    total = self.connection.execute("""SELECT COUNT(*) AS total
+                        FROM memory_scoped_fact WHERE org_id = %s AND owner_id = %s
+                        AND kind = %s AND lifecycle_state = 'active'""",
+                        (job["org_id"], job["owner_id"], kind)).fetchone()["total"]
+                    if total - len(replacements) >= MAX_SCOPED_FACTS_PER_KIND:
+                        return None
+                effect = self.connection.execute("""INSERT INTO memory_job_effect(job_id, kind)
+                    VALUES (%s, %s) ON CONFLICT DO NOTHING RETURNING job_id""",
+                    (job_id, kind)).fetchone()
+                if not effect:
+                    return None
+                chain = (add_source(existing_scoped["source_conversation_ids"],
+                                    job["source_conversation_id"],
+                                    existing_scoped["source_conversation_id"])
+                         if existing_scoped else (job["source_conversation_id"],))
+                row = self.connection.execute("""INSERT INTO memory_scoped_fact
+                    (id, org_id, owner_id, kind, scope_key, value, evidence_status,
+                     origin, source_conversation_id, source_conversation_ids,
+                     created_at, updated_at, expires_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, 'user_stated', 'auto', %s,
+                            %s::jsonb, now(), now(), now() + (%s * interval '1 day'))
+                    ON CONFLICT (org_id, owner_id, id) DO UPDATE SET
+                        source_conversation_id = excluded.source_conversation_id,
+                        source_conversation_ids = excluded.source_conversation_ids,
+                        updated_at = excluded.updated_at, expires_at = excluded.expires_at,
+                        lifecycle_state = 'active', superseded_by = NULL,
+                        invalidated_at = NULL
+                    WHERE memory_scoped_fact.origin = 'auto'
+                      AND memory_scoped_fact.lifecycle_state = 'active'
+                    RETURNING id, kind, scope_key, value, evidence_status, origin,
+                              source_conversation_id, created_at, updated_at, expires_at""",
+                    (fact_id, job["org_id"], job["owner_id"], kind, memory_scope(value),
+                     value, job["source_conversation_id"], json.dumps(chain),
+                     FACT_LIFETIMES[kind])).fetchone()
+                if row is not None:
+                    for old in old_facts:
+                        if old["id"] not in replacements:
+                            continue
+                        old_fingerprint = hashlib.sha256(
+                            f"{kind}\0{old['value'].strip().casefold()}".encode()).hexdigest()
+                        self.connection.execute("""INSERT INTO memory_suppression
+                            (org_id, owner_id, fingerprint) VALUES (%s, %s, %s)
+                            ON CONFLICT DO NOTHING""",
+                            (job["org_id"], job["owner_id"], old_fingerprint))
+                        self.connection.execute("""UPDATE memory_scoped_fact SET
+                            lifecycle_state = 'superseded', superseded_by = %s,
+                            invalidated_at = now() WHERE org_id = %s AND owner_id = %s
+                            AND id = %s AND origin = 'auto'
+                            AND lifecycle_state = 'active'""",
+                            (fact_id, job["org_id"], job["owner_id"], old["id"]))
+                return self._api_row(row) if row else None
+            existing = self.connection.execute("""SELECT origin, value, updated_at,
+                source_conversation_id, source_conversation_ids FROM memory_fact
                 WHERE org_id = %s AND owner_id = %s AND kind = %s FOR UPDATE""",
                 (job["org_id"], job["owner_id"], kind)).fetchone()
             if existing and existing["origin"] == "manual":
                 return None
-            if existing and job["created_at"] <= existing["updated_at"]:
+            if (existing and existing["value"] != value
+                    and job["created_at"] <= existing["updated_at"]):
                 return None
             if (kind == "task" and existing and existing["origin"] == "auto"
                     and (topic := _task_topic(existing["value"]))
@@ -715,21 +1046,27 @@ class PgUserMemoryRepository:
                 (job_id, kind)).fetchone()
             if not effect:
                 return None
+            chain = (add_source(existing["source_conversation_ids"],
+                                job["source_conversation_id"], existing["source_conversation_id"])
+                     if existing and existing["value"] == value else (job["source_conversation_id"],))
             row = self.connection.execute("""INSERT INTO memory_fact
                 (org_id, owner_id, kind, value, origin, source_conversation_id,
+                 source_conversation_ids,
                  created_at, updated_at, expires_at)
-                VALUES (%s, %s, %s, %s, 'auto', %s, now(), now(),
+                VALUES (%s, %s, %s, %s, 'auto', %s, %s::jsonb, now(), now(),
                         now() + (%s * interval '1 day'))
                 ON CONFLICT (org_id, owner_id, kind) DO UPDATE SET
                     value = excluded.value, origin = 'auto',
                     source_conversation_id = excluded.source_conversation_id,
+                    source_conversation_ids = excluded.source_conversation_ids,
                     updated_at = excluded.updated_at, expires_at = excluded.expires_at,
                     version = memory_fact.version + 1
                 WHERE memory_fact.origin = 'auto'
                 RETURNING kind, value, origin, source_conversation_id,
                           created_at, updated_at, expires_at, version""",
                 (job["org_id"], job["owner_id"], kind, value,
-                 job["source_conversation_id"], FACT_LIFETIMES[kind])).fetchone()
+                 job["source_conversation_id"], json.dumps(chain),
+                 FACT_LIFETIMES[kind])).fetchone()
             return self._api_row(row) if row else None
 
     def upsert_auto(self, subject: Subject, kind: str, value: str,
@@ -751,6 +1088,82 @@ class PgUserMemoryRepository:
                 or job["question"] != source_text):
             return None
         return self.apply_auto_fact(job_id, lease_token, kind, value)
+
+    def list_episodes_for(self, subject: Subject) -> list[dict]:
+        rows = self.connection.execute("""SELECT id, scope_key, value,
+            source_conversation_id, created_at, updated_at, expires_at
+            FROM memory_episode WHERE org_id = %s AND owner_id = %s
+              AND expires_at > now() ORDER BY updated_at DESC LIMIT %s""",
+            (subject.org_id, subject.user_id, MAX_EPISODES_PER_OWNER)).fetchall()
+        return [self._api_row(row) for row in rows]
+
+    def upsert_episode_auto(self, subject: Subject, value: str, conversation_id: str,
+                            source_text: str, *, job_lease: tuple[str, str] | None = None) -> dict | None:
+        if (not durable_episode_candidate(value, source_text) or not job_lease
+                or len(job_lease) != 2):
+            return None
+        value = value.strip()
+        with self.connection.transaction():
+            source = self.connection.execute("""SELECT state FROM memory_source
+                WHERE org_id = %s AND owner_id = %s AND id = %s FOR UPDATE""",
+                (subject.org_id, subject.user_id, conversation_id)).fetchone()
+            if not source or source["state"] != "active":
+                return None
+            setting = self.connection.execute("""SELECT auto_suggest FROM memory_setting
+                WHERE org_id = %s AND owner_id = %s FOR UPDATE""",
+                (subject.org_id, subject.user_id)).fetchone()
+            if not setting or not setting["auto_suggest"]:
+                return None
+            job = self.connection.execute("""SELECT 1 FROM memory_job WHERE id = %s
+                AND org_id = %s AND owner_id = %s AND source_conversation_id = %s
+                AND question = %s AND source_validated AND state = 'running'
+                AND lease_token = %s AND lease_until > clock_timestamp() FOR UPDATE""",
+                (job_lease[0], subject.org_id, subject.user_id, conversation_id,
+                 source_text, job_lease[1])).fetchone()
+            if not job:
+                return None
+            fingerprint = hashlib.sha256(f"episode\0{value.casefold()}".encode()).hexdigest()
+            if self.connection.execute("""SELECT 1 FROM memory_suppression WHERE
+                org_id = %s AND owner_id = %s AND fingerprint = %s""",
+                (subject.org_id, subject.user_id, fingerprint)).fetchone():
+                return None
+            self.connection.execute("""DELETE FROM memory_episode WHERE org_id = %s
+                AND owner_id = %s AND expires_at <= now()""", (subject.org_id, subject.user_id))
+            identifier = episode_id(value)
+            existing = self.connection.execute("""SELECT 1 FROM memory_episode WHERE
+                org_id = %s AND owner_id = %s AND id = %s""",
+                (subject.org_id, subject.user_id, identifier)).fetchone()
+            if not existing and self.connection.execute("""SELECT count(*) AS n FROM memory_episode
+                WHERE org_id = %s AND owner_id = %s""",
+                (subject.org_id, subject.user_id)).fetchone()["n"] >= MAX_EPISODES_PER_OWNER:
+                return None
+            row = self.connection.execute("""INSERT INTO memory_episode
+                (id, org_id, owner_id, scope_key, value, source_conversation_id,
+                 created_at, updated_at, expires_at)
+                VALUES (%s, %s, %s, %s, %s, %s, now(), now(),
+                        now() + (%s * interval '1 day'))
+                ON CONFLICT (org_id, owner_id, id) DO NOTHING
+                RETURNING id, scope_key, value, source_conversation_id,
+                    created_at, updated_at, expires_at""",
+                (identifier, subject.org_id, subject.user_id, memory_scope(value), value,
+                 conversation_id, EPISODE_LIFETIME_DAYS)).fetchone()
+        return self._api_row(row) if row else None
+
+    def delete_episode(self, subject: Subject, identifier: str) -> bool:
+        with self.connection.transaction():
+            row = self.connection.execute("""SELECT value FROM memory_episode WHERE
+                org_id = %s AND owner_id = %s AND id = %s FOR UPDATE""",
+                (subject.org_id, subject.user_id, identifier)).fetchone()
+            if not row:
+                return False
+            fingerprint = hashlib.sha256(f"episode\0{row['value'].casefold()}".encode()).hexdigest()
+            self.connection.execute("""INSERT INTO memory_suppression
+                (org_id, owner_id, fingerprint) VALUES (%s, %s, %s)
+                ON CONFLICT DO NOTHING""", (subject.org_id, subject.user_id, fingerprint))
+            self.connection.execute("""DELETE FROM memory_episode WHERE
+                org_id = %s AND owner_id = %s AND id = %s""",
+                (subject.org_id, subject.user_id, identifier))
+        return True
 
     def _product_retraction(self, subject: Subject, kind: str,
                             expected: dict, conversation_id: str,

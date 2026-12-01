@@ -87,6 +87,20 @@ class ModelAdapterTests(unittest.TestCase):
                 client_factory.assert_called_once_with(timeout=20.0, max_retries=0)
                 self.assertEqual(len((responses if style == "responses" else chat).calls), 1)
 
+    def test_small_routing_stage_has_bounded_output_budget(self):
+        calls = []
+        def create(**kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(output_text='{"intent":"general"}', usage=None)
+        client = SimpleNamespace(responses=SimpleNamespace(create=create))
+        with patch.dict(os.environ, {"COLLABORATION_API_STYLE": "responses"}), patch(
+            "app.api.collaboration.create_llm_client", return_value=client
+        ):
+            model = OpenAICollaborationModel()
+            self.assertEqual(model.complete("file_intent", {
+                "question": "Python 是什么？", "file_title": "项目介绍"})["intent"], "general")
+        self.assertEqual(calls[0]["max_output_tokens"], 256)
+
     def test_single_agent_baseline_stage_uses_structured_prompt(self):
         response = SimpleNamespace(output_text='{"source_ids":["1"]}', usage=None)
         client = SimpleNamespace(responses=SimpleNamespace(create=lambda **kwargs: response))
@@ -111,8 +125,9 @@ class ArtifactCollaborationTests(unittest.TestCase):
                 "admin-001", "demo-org", frozenset({"it"}), Classification.RESTRICTED,
                 role=UserRole.SYSTEM_ADMIN)),
         ]
-        self.client = TestClient(create_app(LocalAuth(accounts), self.documents,
-                                            artifacts=self.artifacts, collaboration_model=self.model))
+        with patch.dict(os.environ, {"ENABLE_AGENTIC_RESEARCH": "false"}):
+            self.client = TestClient(create_app(LocalAuth(accounts), self.documents,
+                                                artifacts=self.artifacts, collaboration_model=self.model))
         self.employee = self._login("employee")
         self.admin = self._login("admin")
 
@@ -220,6 +235,7 @@ class ArtifactCollaborationTests(unittest.TestCase):
         slide = Presentation(io.BytesIO(content)).slides[0]
         body = slide.placeholders[1].text_frame
         self.assertEqual(len(body.paragraphs), 2)
+        self.assertTrue(body.paragraphs[0].text.startswith("•  "))
         self.assertIn("核心要求：", body.paragraphs[0].text)
         self.assertIn("依据摘要：", body.paragraphs[1].text)
         footer = "\n".join(shape.text for shape in slide.shapes if shape.has_text_frame)

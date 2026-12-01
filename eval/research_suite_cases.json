@@ -1,0 +1,74 @@
+[
+  {
+    "name": "procurement_vendor_onboarding",
+    "role": "manager",
+    "question": "整理星河采购项目的申请审批和新供应商准入要求",
+    "documents": [
+      {
+        "key": "purchase",
+        "title": "星河采购项目申请制度",
+        "text": "星河采购项目的采购申请金额达到五万元时，须由部门负责人审批；不足五万元由项目负责人审批。申请单应写明预算、用途和交付日期。"
+      },
+      {
+        "key": "vendor",
+        "title": "星河采购项目供应商准入规范",
+        "text": "星河采购项目的新供应商在签约前须完成营业执照核验和利益冲突声明。资质审查记录由采购专员归档，未完成审查不得签订合同。"
+      }
+    ],
+    "source_keys": ["purchase", "vendor"],
+    "required_facts": [
+      {"source_key": "purchase", "phrase": "五万元", "accepted_draft_phrases": ["5万元"]},
+      {"source_key": "vendor", "phrase": "利益冲突声明"}
+    ]
+  },
+  {
+    "name": "service_incident_response",
+    "role": "manager",
+    "question": "整理北斗服务故障的升级时限和事后复盘要求",
+    "documents": [
+      {
+        "key": "escalation",
+        "title": "北斗服务故障升级规则",
+        "text": "北斗服务故障达到 P1 等级时，值班负责人应在十五分钟内通知应急指挥人，并同步记录开始时间、影响范围和当前处置人。"
+      },
+      {
+        "key": "review",
+        "title": "北斗服务故障复盘规范",
+        "text": "北斗服务故障恢复后，责任团队须在四十八小时内提交复盘初稿。复盘必须列出根因、时间线、客户影响和每项改进的负责人。"
+      }
+    ],
+    "source_keys": ["escalation", "review"],
+    "required_facts": [
+      {"source_key": "escalation", "phrase": "十五分钟", "accepted_draft_phrases": ["15分钟"]},
+      {"source_key": "review", "phrase": "四十八小时", "accepted_draft_phrases": ["48小时"]}
+    ]
+  },
+  {
+    "name": "pilot_release_governance",
+    "role": "manager",
+    "question": "整理青松试点项目的启动、数据权限和验收安排",
+    "documents": [
+      {
+        "key": "kickoff",
+        "title": "青松试点项目启动计划",
+        "text": "青松试点项目在启动周完成需求确认，产品负责人组织启动会并确认里程碑。试点范围限定为华东销售团队。"
+      },
+      {
+        "key": "access",
+        "title": "青松试点项目数据权限规定",
+        "text": "青松试点项目的客户数据仅允许试点成员按名单访问。新增成员须经部门负责人审批，试点结束后三个工作日内撤销临时权限。"
+      },
+      {
+        "key": "acceptance",
+        "title": "青松试点项目验收办法",
+        "text": "青松试点项目验收时，业务负责人核对功能清单与问题关闭记录。验收结论须由业务负责人和技术负责人共同签署。"
+      }
+    ],
+    "source_keys": ["kickoff", "access", "acceptance"],
+    "required_facts": [
+      {"source_key": "kickoff", "phrase": "华东销售团队"},
+      {"source_key": "access", "phrase": "三个工作日"},
+      {"source_key": "acceptance", "phrase": "共同签署"}
+    ]
+  }
+]

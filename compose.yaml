@@ -5,6 +5,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.api
+    command: ["sh", "-c", "if [ \"$$MEMORY_BACKEND\" = postgres ]; then python -m app.api.migrate_memory_schema; fi; exec uvicorn app.api.main:app --host 0.0.0.0 --port 8000"]
     environment:
       APP_ENV: local
       ENABLE_DEV_ACCOUNTS: "true"
@@ -25,9 +26,12 @@ services:
       MEMORY_CUTOVER_MEMORY_SHA256: ${MEMORY_CUTOVER_MEMORY_SHA256:-}
       MEMORY_CUTOVER_CONVERSATION_SHA256: ${MEMORY_CUTOVER_CONVERSATION_SHA256:-}
       COLLABORATION_API_STYLE: ${COLLABORATION_API_STYLE:-responses}
+      ENABLE_AGENTIC_RESEARCH: ${ENABLE_AGENTIC_RESEARCH:-true}
       UNSPLASH_ACCESS_KEY: ${UNSPLASH_ACCESS_KEY:-}
       REDIS_CACHE_URL: ${REDIS_CACHE_URL:-}
       SHADOW_INDEX_OUTBOX: ${SHADOW_INDEX_OUTBOX:-false}
+      ENABLE_HYBRID_FALLBACK: ${ENABLE_HYBRID_FALLBACK:-false}
+      HYBRID_SEARCH_URL: ${HYBRID_SEARCH_URL:-}
     volumes:
       - app_data:/app/data
     ports:
@@ -39,6 +43,9 @@ services:
       retries: 5
       start_period: 20s
     restart: unless-stopped
+    networks:
+      - default
+      - retrieval_internal
 
   redis-cache:
     image: redis:7.4-alpine
@@ -71,6 +78,36 @@ services:
       timeout: 3s
       retries: 5
     restart: unless-stopped
+    networks:
+      - retrieval_internal
+
+  retrieval-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.retrieval
+    profiles: ["retrieval"]
+    environment:
+      RETRIEVAL_SOURCE_SQLITE: /app/data/demo_documents.sqlite3
+      RETRIEVAL_DATABASE_URL: postgresql://agent_retrieval:local-retrieval-only@retrieval-db:5432/agent_retrieval
+      RETRIEVAL_REBUILD: ${RETRIEVAL_REBUILD:-false}
+    volumes:
+      - app_data:/app/data
+    depends_on:
+      api:
+        condition: service_healthy
+      retrieval-db:
+        condition: service_healthy
+    expose:
+      - "8002"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+    restart: unless-stopped
+    networks:
+      - retrieval_internal
 
   memory-db:
     image: postgres:16-alpine
@@ -142,3 +179,7 @@ volumes:
   retrieval_data:
   memory_lab_data:
   memory_store_data:
+
+networks:
+  retrieval_internal:
+    internal: true

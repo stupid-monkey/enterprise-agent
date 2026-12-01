@@ -1,0 +1,102 @@
+[
+  {
+    "name": "cedar_employee_access",
+    "role": "manager",
+    "question": "为新员工入职准备权限申请与试用期权限复核的两章节执行说明，结合人事和信息安全规定",
+    "outline": ["入职权限申请与审批", "试用期权限复核与撤销"],
+    "documents": [
+      {
+        "key": "people",
+        "title": "青杉员工入职及试用期制度",
+        "text": "青杉人事说明：入职资料由招聘专员归档。\n\n青杉人事说明：员工手册在内部平台阅读。\n\n青杉人事说明：培训日程由导师协调。\n\n青杉新员工入职权限申请须由直属经理注明岗位职责和所需系统，并在人事完成身份核验后提交审批。\n\n青杉试用期结束前，人事专员须与直属经理核对岗位变更记录；未转正员工的临时系统权限须在决定生效当天撤销。"
+      },
+      {
+        "key": "security",
+        "title": "青杉系统权限安全管理规则",
+        "text": "青杉安全说明：系统目录按部门展示。\n\n青杉安全说明：申请页面支持查看审批进度。\n\n青杉安全说明：值班员每日检查告警看板。\n\n青杉入职权限授予前，系统管理员须按最小权限原则核对申请范围，并取得数据负责人的书面批准。\n\n青杉试用期权限每三十天复核一次；发现超出岗位需要的访问权限，应由系统管理员在一个工作日内收回并记录原因。"
+      }
+    ],
+    "source_keys": ["people", "security"],
+    "required_facts": [
+      {"section_index": 0, "source_key": "people", "phrase": "人事完成身份核验后提交审批"},
+      {"section_index": 0, "source_key": "security", "phrase": "数据负责人的书面批准"},
+      {"section_index": 1, "source_key": "people", "phrase": "决定生效当天撤销"},
+      {"section_index": 1, "source_key": "security", "phrase": "每三十天复核一次", "accepted_draft_phrases": ["每30天复核一次"]}
+    ]
+  },
+  {
+    "name": "cobalt_inventory_reconciliation",
+    "role": "manager",
+    "question": "整理仓储盘点差异处理和财务账务调整的两阶段规则，明确仓储与财务各自责任",
+    "outline": ["盘点差异核实与上报", "账务调整与证据留存"],
+    "documents": [
+      {
+        "key": "warehouse",
+        "title": "钴蓝仓储盘点管理办法",
+        "text": "钴蓝仓储说明：库位编号印在货架上。\n\n钴蓝仓储说明：盘点表由系统生成。\n\n钴蓝仓储说明：仓管员每周检查温湿度。\n\n钴蓝盘点差异超过该物料账面数量百分之二时，仓储主管须在二十四小时内组织复盘并冻结相关库位出入库。\n\n钴蓝盘点调整完成后，仓储主管须保存原始盘点表、复盘记录和签字确认单两年。"
+      },
+      {
+        "key": "finance",
+        "title": "钴蓝存货财务核对规范",
+        "text": "钴蓝财务说明：月末汇总采购发票。\n\n钴蓝财务说明：成本中心编码按年度维护。\n\n钴蓝财务说明：报表模板由财务提供。\n\n钴蓝存货盘点差异涉及金额超过五万元时，财务经理须核对采购和出库凭证，并提交财务总监审批。\n\n钴蓝存货账务调整须以仓储签字确认单及差异原因报告为依据，财务专员不得仅凭系统盘点数字直接记账。"
+      }
+    ],
+    "source_keys": ["warehouse", "finance"],
+    "required_facts": [
+      {"section_index": 0, "source_key": "warehouse", "phrase": "二十四小时内组织复盘", "accepted_draft_phrases": ["24小时内组织复盘"]},
+      {"section_index": 0, "source_key": "finance", "phrase": "提交财务总监审批"},
+      {"section_index": 1, "source_key": "warehouse", "phrase": "签字确认单两年", "accepted_draft_phrases": ["签字确认单2年"]},
+      {"section_index": 1, "source_key": "finance", "phrase": "不得仅凭系统盘点数字直接记账"}
+    ]
+  },
+  {
+    "name": "iris_vendor_incident",
+    "role": "manager",
+    "question": "综合外包运维和安全制度，整理外包人员远程维护准入以及异常访问处置的两章节流程",
+    "outline": ["外包人员远程维护准入", "外包异常访问处置"],
+    "documents": [
+      {
+        "key": "operations",
+        "title": "鸢尾外包运维管理细则",
+        "text": "鸢尾运维说明：工单列表每小时刷新。\n\n鸢尾运维说明：设备清单按项目分类。\n\n鸢尾运维说明：值班人员通过电话交接。\n\n鸢尾外包人员远程维护前，项目负责人须核对有效工单和维护窗口，并安排内部员工全程旁站。\n\n鸢尾外包维护期间发生未经批准的配置变更时，项目负责人须立即暂停会话并在当天提交变更记录和影响说明。"
+      },
+      {
+        "key": "security",
+        "title": "鸢尾第三方访问安全制度",
+        "text": "鸢尾安全说明：日志看板展示登录时间。\n\n鸢尾安全说明：访问申请由部门统一提交。\n\n鸢尾安全说明：例行检查每周进行。\n\n鸢尾外包远程访问只可使用实名临时账号，安全管理员须设定到期时间，且禁止共享管理员账号。\n\n鸢尾第三方账号出现异地异常登录时，安全值班员须在十分钟内禁用账号、保存访问日志并通知安全负责人。"
+      }
+    ],
+    "source_keys": ["operations", "security"],
+    "required_facts": [
+      {"section_index": 0, "source_key": "operations", "phrase": "内部员工全程旁站"},
+      {"section_index": 0, "source_key": "security", "phrase": "实名临时账号"},
+      {"section_index": 1, "source_key": "operations", "phrase": "当天提交变更记录和影响说明"},
+      {"section_index": 1, "source_key": "security", "phrase": "十分钟内禁用账号", "accepted_draft_phrases": ["10分钟内禁用账号"]}
+    ]
+  },
+  {
+    "name": "lotus_quality_recall",
+    "role": "manager",
+    "question": "结合质量和客服制度，形成产品缺陷判定与召回通知、售后处理与关闭两章节汇报",
+    "outline": ["缺陷判定与召回通知", "售后处理与事件关闭"],
+    "documents": [
+      {
+        "key": "quality",
+        "title": "莲池产品质量异常及召回规则",
+        "text": "莲池质量说明：实验室按批次记录抽检结果。\n\n莲池质量说明：包装信息由设计团队维护。\n\n莲池质量说明：生产日报每天下午归档。\n\n莲池同一批次产品连续三次抽检出现安全缺陷时，质量负责人须停止出货并在一个工作日内启动召回评估。\n\n莲池召回产品完成复检后，质量负责人须核对批次追踪清单和整改验证报告，未经复检不得关闭质量事件。"
+      },
+      {
+        "key": "service",
+        "title": "莲池客户召回沟通与售后办法",
+        "text": "莲池客服说明：热线工作时间由排班表确定。\n\n莲池客服说明：客户地址由销售维护。\n\n莲池客服说明：常见问答每月更新。\n\n莲池召回评估批准后，客户服务主管须在二十四小时内向受影响客户发送批次、风险和退换货方式的书面通知。\n\n莲池召回售后工单关闭前，服务台须取得客户对退换货结果的确认，并记录处理日期及补偿方案。"
+      }
+    ],
+    "source_keys": ["quality", "service"],
+    "required_facts": [
+      {"section_index": 0, "source_key": "quality", "phrase": "连续三次抽检出现安全缺陷", "accepted_draft_phrases": ["连续3次抽检出现安全缺陷"]},
+      {"section_index": 0, "source_key": "service", "phrase": "二十四小时内向受影响客户", "accepted_draft_phrases": ["24小时内向受影响客户"]},
+      {"section_index": 1, "source_key": "quality", "phrase": "未经复检不得关闭质量事件"},
+      {"section_index": 1, "source_key": "service", "phrase": "客户对退换货结果的确认"}
+    ]
+  }
+]

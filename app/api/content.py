@@ -91,7 +91,8 @@ def split_segments(value: str, *, max_chars: int = 500) -> list[str]:
     return segments
 
 
-def relevant_sentences(question: str, text: str, *, limit: int = 3) -> list[str]:
+def relevant_sentences(question: str, text: str, *, limit: int = 3,
+                       minimum_matches: int | None = None) -> list[str]:
     terms = search_terms(question, question=True)
     if not terms:
         return []
@@ -99,6 +100,6 @@ def relevant_sentences(question: str, text: str, *, limit: int = 3) -> list[str]
     scored = []
     for index, sentence in enumerate(sentences):
         score = sum(1 for term in terms if term in sentence.lower())
-        if score >= min(2, len(terms)):
+        if score >= (minimum_matches if minimum_matches is not None else min(2, len(terms))):
             scored.append((-score, index, sentence[:400]))
     return [sentence for _, _, sentence in sorted(scored)[:limit]]

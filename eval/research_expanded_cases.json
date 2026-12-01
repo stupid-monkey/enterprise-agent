@@ -1,0 +1,302 @@
+[
+  {
+    "name": "bluefin_account_lifecycle",
+    "role": "manager",
+    "question": "整理蓝鳍项目新成员账号开通与离岗回收要求",
+    "documents": [
+      {
+        "key": "opening",
+        "title": "蓝鳍项目账号开通办法",
+        "text": "蓝鳍项目新成员的账号由直属主管在到岗前一个工作日发起申请。系统管理员仅在部门负责人批准后授予项目资料读取权限。"
+      },
+      {
+        "key": "closing",
+        "title": "蓝鳍项目离岗权限回收规范",
+        "text": "蓝鳍项目成员离岗时，人事通知送达后四小时内停用账号。项目负责人须核对共享文件的移交清单，未移交完成不得删除审计记录。"
+      }
+    ],
+    "source_keys": ["opening", "closing"],
+    "required_facts": [
+      {"source_key": "opening", "phrase": "到岗前一个工作日", "accepted_draft_phrases": ["到岗前1个工作日"]},
+      {"source_key": "closing", "phrase": "四小时内", "accepted_draft_phrases": ["4小时内"]}
+    ]
+  },
+  {
+    "name": "cedar_supplier_selection",
+    "role": "manager",
+    "question": "整理雪松采购项目的审批门槛和供应商筛选规则",
+    "documents": [
+      {
+        "key": "approval",
+        "title": "雪松采购项目审批矩阵",
+        "text": "雪松采购项目单笔预算超过二十万元时须由财务总监复核，预算未超过二十万元时由部门负责人审批。审批记录应随采购单保存。"
+      },
+      {
+        "key": "screening",
+        "title": "雪松采购项目供应商筛选办法",
+        "text": "雪松采购项目不得选择处于暂停合作名单的供应商。采购专员应核对营业资质和近一年履约记录，并将筛选结论交采购经理确认。"
+      }
+    ],
+    "source_keys": ["approval", "screening"],
+    "required_facts": [
+      {"source_key": "approval", "phrase": "二十万元", "accepted_draft_phrases": ["20万元"]},
+      {"source_key": "screening", "phrase": "暂停合作名单"}
+    ]
+  },
+  {
+    "name": "matrix_release",
+    "role": "manager",
+    "question": "整理矩阵平台发布前检查、回滚条件和客户通知要求",
+    "documents": [
+      {
+        "key": "precheck",
+        "title": "矩阵平台发布前检查单",
+        "text": "矩阵平台发布前必须通过权限回归和备份恢复演练。测试负责人将结果写入发布清单，清单未签署不得进入变更窗口。"
+      },
+      {
+        "key": "rollback",
+        "title": "矩阵平台回滚预案",
+        "text": "矩阵平台上线后十分钟内若关键交易成功率低于百分之九十五，值班负责人应启动回滚。回滚完成后记录恢复时间和受影响订单。"
+      },
+      {
+        "key": "notice",
+        "title": "矩阵平台客户通知规则",
+        "text": "矩阵平台发生面向客户的服务中断时，客户经理应在三十分钟内发送初次通知。恢复后还须发送影响范围和处理结果。"
+      }
+    ],
+    "source_keys": ["precheck", "rollback", "notice"],
+    "required_facts": [
+      {"source_key": "precheck", "phrase": "权限回归"},
+      {"source_key": "rollback", "phrase": "百分之九十五", "accepted_draft_phrases": ["95%"]},
+      {"source_key": "notice", "phrase": "三十分钟内", "accepted_draft_phrases": ["30分钟内"]}
+    ]
+  },
+  {
+    "name": "atlas_security_incident",
+    "role": "manager",
+    "question": "整理方舟安全事件的升级、证据保全和复盘流程",
+    "documents": [
+      {
+        "key": "escalation",
+        "title": "方舟安全事件升级规则",
+        "text": "方舟安全事件确认涉及客户数据后，值班人员应立即通知信息安全负责人，并在十五分钟内创建事件工单。未经核实不得对外宣称影响范围。"
+      },
+      {
+        "key": "evidence",
+        "title": "方舟安全事件证据保全要求",
+        "text": "方舟安全事件的访问日志和告警快照须只读封存九十天。调查人员领取副本时应登记领取人、用途和时间。"
+      },
+      {
+        "key": "review",
+        "title": "方舟安全事件复盘办法",
+        "text": "方舟安全事件关闭后五个工作日内由安全负责人组织复盘。复盘应列出根因、处置时间线和整改责任人。"
+      }
+    ],
+    "source_keys": ["escalation", "evidence", "review"],
+    "required_facts": [
+      {"source_key": "escalation", "phrase": "十五分钟内", "accepted_draft_phrases": ["15分钟内"]},
+      {"source_key": "evidence", "phrase": "九十天", "accepted_draft_phrases": ["90天"]},
+      {"source_key": "review", "phrase": "五个工作日内", "accepted_draft_phrases": ["5个工作日内"]}
+    ]
+  },
+  {
+    "name": "northstar_contract",
+    "role": "manager",
+    "question": "整理北辰合同的法务审核、签署和归档要求",
+    "documents": [
+      {
+        "key": "legal",
+        "title": "北辰合同法务审核规定",
+        "text": "北辰合同含客户数据处理条款时须由法务和隐私负责人共同审核。法务完成审核后在系统中记录版本号和风险意见。"
+      },
+      {
+        "key": "signing",
+        "title": "北辰合同签署授权矩阵",
+        "text": "北辰合同金额达到五百万元的签署人须为总经理。未经授权的人不得代签，电子签名与纸质签名适用同一授权级别。"
+      },
+      {
+        "key": "archive",
+        "title": "北辰合同归档规则",
+        "text": "北辰合同签署后的正式文本由法务专员在三个工作日内归档。附件和审批记录应与正文关联，草稿不得作为最终归档件。"
+      }
+    ],
+    "source_keys": ["legal", "signing", "archive"],
+    "required_facts": [
+      {"source_key": "legal", "phrase": "共同审核"},
+      {"source_key": "signing", "phrase": "五百万元", "accepted_draft_phrases": ["500万元"]},
+      {"source_key": "archive", "phrase": "三个工作日内", "accepted_draft_phrases": ["3个工作日内"]}
+    ]
+  },
+  {
+    "name": "lighthouse_stocktake",
+    "role": "manager",
+    "question": "整理灯塔仓库的月末盘点与差异处理要求",
+    "documents": [
+      {
+        "key": "count",
+        "title": "灯塔仓库月末盘点规范",
+        "text": "灯塔仓库每月最后一个工作日由仓库员和财务代表共同盘点。盘点期间暂停出入库操作，并保留签字后的数量清单。"
+      },
+      {
+        "key": "difference",
+        "title": "灯塔仓库盘点差异处理办法",
+        "text": "灯塔仓库盘点差异超过库存账面数量的百分之二时，仓储主管应在次日提交原因分析。未经财务确认不得直接调整库存账。"
+      }
+    ],
+    "source_keys": ["count", "difference"],
+    "required_facts": [
+      {"source_key": "count", "phrase": "最后一个工作日"},
+      {"source_key": "difference", "phrase": "百分之二", "accepted_draft_phrases": ["2%"]}
+    ]
+  },
+  {
+    "name": "orchard_recruitment",
+    "role": "manager",
+    "question": "整理果园招聘项目的面试记录、录用审批和试用期反馈要求",
+    "documents": [
+      {
+        "key": "interview",
+        "title": "果园招聘项目面试记录规范",
+        "text": "果园招聘项目每轮面试由面试官在当天填写结构化评价表。评价必须分别记录专业能力、协作能力和待确认风险。"
+      },
+      {
+        "key": "offer",
+        "title": "果园招聘项目录用审批流程",
+        "text": "果园招聘项目拟发出的录用通知须先由用人部门负责人和人力资源负责人共同批准。审批通过前不得向候选人承诺薪酬。"
+      },
+      {
+        "key": "probation",
+        "title": "果园招聘项目试用期反馈要求",
+        "text": "果园招聘项目新员工入职满三十天时，直属主管应提交一次书面反馈。反馈须说明已完成目标和需要支持的事项。"
+      }
+    ],
+    "source_keys": ["interview", "offer", "probation"],
+    "required_facts": [
+      {"source_key": "interview", "phrase": "当天填写"},
+      {"source_key": "offer", "phrase": "共同批准"},
+      {"source_key": "probation", "phrase": "三十天", "accepted_draft_phrases": ["30天"]}
+    ]
+  },
+  {
+    "name": "river_quality_control",
+    "role": "manager",
+    "question": "整理河谷产品的抽样检验和不合格品隔离要求",
+    "documents": [
+      {
+        "key": "sampling",
+        "title": "河谷产品抽样检验办法",
+        "text": "河谷产品每批出厂前由质检员随机抽取十件样品。抽样记录应写明批次、检测项目和检验人。"
+      },
+      {
+        "key": "quarantine",
+        "title": "河谷产品不合格品处理规范",
+        "text": "河谷产品检验不合格时，仓库应立即将整批货物移入隔离区。只有质量经理签署放行决定后才能重新出库。"
+      }
+    ],
+    "source_keys": ["sampling", "quarantine"],
+    "required_facts": [
+      {"source_key": "sampling", "phrase": "十件样品", "accepted_draft_phrases": ["10件样品"]},
+      {"source_key": "quarantine", "phrase": "整批货物"}
+    ]
+  },
+  {
+    "name": "horizon_marketing_campaign",
+    "role": "manager",
+    "question": "整理地平线活动的预算审批、客户数据使用和效果复盘要求",
+    "documents": [
+      {
+        "key": "budget",
+        "title": "地平线活动预算审批规则",
+        "text": "地平线活动预算超过十万元时须由市场总监与财务负责人共同批准。追加预算应重新提交审批，不得直接沿用原单。"
+      },
+      {
+        "key": "privacy",
+        "title": "地平线活动客户数据使用规范",
+        "text": "地平线活动仅可向已同意接收营销信息的客户发送邀请。导出的客户名单在活动结束后七天内删除，不得上传到个人网盘。"
+      },
+      {
+        "key": "report",
+        "title": "地平线活动效果复盘办法",
+        "text": "地平线活动结束后十个工作日内，活动负责人提交效果报告。报告应包含到场人数、有效线索和实际支出。"
+      }
+    ],
+    "source_keys": ["budget", "privacy", "report"],
+    "required_facts": [
+      {"source_key": "budget", "phrase": "十万元", "accepted_draft_phrases": ["10万元"]},
+      {"source_key": "privacy", "phrase": "已同意接收营销信息"},
+      {"source_key": "report", "phrase": "十个工作日内", "accepted_draft_phrases": ["10个工作日内"]}
+    ]
+  },
+  {
+    "name": "summit_month_end_close",
+    "role": "manager",
+    "question": "整理山峰项目月结的截止时间与对账流程",
+    "documents": [
+      {
+        "key": "cutoff",
+        "title": "山峰项目月结截止规则",
+        "text": "山峰项目当月费用单据应在次月第三个工作日中午前提交。逾期单据转入下一结算周期，不得回填已关闭账期。"
+      },
+      {
+        "key": "reconcile",
+        "title": "山峰项目月结对账规范",
+        "text": "山峰项目月结由财务专员逐笔核对合同、发票和付款记录。差异单须由业务负责人说明原因并由财务经理复核。"
+      }
+    ],
+    "source_keys": ["cutoff", "reconcile"],
+    "required_facts": [
+      {"source_key": "cutoff", "phrase": "第三个工作日中午前", "accepted_draft_phrases": ["第3个工作日中午前"]},
+      {"source_key": "reconcile", "phrase": "逐笔核对"}
+    ]
+  },
+  {
+    "name": "bridge_project_handover",
+    "role": "manager",
+    "question": "整理桥梁系统移交时的数据清单和培训验收要求",
+    "documents": [
+      {
+        "key": "assets",
+        "title": "桥梁系统移交数据清单",
+        "text": "桥梁系统移交时须提供配置文件、接口清单和最近一次备份的校验结果。接收方应在移交清单上逐项签收。"
+      },
+      {
+        "key": "training",
+        "title": "桥梁系统运维培训验收规定",
+        "text": "桥梁系统运维培训结束后，接收团队须独立完成一次故障恢复演练。演练失败时应补训，不能仅凭签到表确认验收。"
+      }
+    ],
+    "source_keys": ["assets", "training"],
+    "required_facts": [
+      {"source_key": "assets", "phrase": "逐项签收"},
+      {"source_key": "training", "phrase": "故障恢复演练"}
+    ]
+  },
+  {
+    "name": "falcon_backup_restore",
+    "role": "manager",
+    "question": "整理猎鹰平台的备份频率、恢复验证和生产切换批准要求",
+    "documents": [
+      {
+        "key": "schedule",
+        "title": "猎鹰平台备份频率规定",
+        "text": "猎鹰平台的生产数据库每天凌晨执行增量备份，每周日执行一次全量备份。备份任务失败须在当天告警。"
+      },
+      {
+        "key": "restore",
+        "title": "猎鹰平台恢复验证办法",
+        "text": "猎鹰平台每季度在隔离环境进行一次恢复验证。验证记录须包含恢复耗时和关键表的行数校验结果。"
+      },
+      {
+        "key": "approval",
+        "title": "猎鹰平台生产切换审批规则",
+        "text": "猎鹰平台生产切换前必须取得业务负责人和运维负责人双签批准。恢复验证失败或回滚预案缺失时不得切换。"
+      }
+    ],
+    "source_keys": ["schedule", "restore", "approval"],
+    "required_facts": [
+      {"source_key": "schedule", "phrase": "每周日"},
+      {"source_key": "restore", "phrase": "每季度"},
+      {"source_key": "approval", "phrase": "双签批准"}
+    ]
+  }
+]

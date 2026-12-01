@@ -1,0 +1,74 @@
+[
+  {
+    "name": "amber_employee_onboarding",
+    "role": "manager",
+    "question": "整理琥珀入职项目的账号开通和培训验收要求",
+    "documents": [
+      {
+        "key": "account",
+        "title": "琥珀入职项目账号开通流程",
+        "text": "琥珀入职项目中新员工的账号申请由直属主管在入职当天提交。信息安全员应在两个工作日内审核权限范围，审批通过后由 IT 服务台开通账号。"
+      },
+      {
+        "key": "training",
+        "title": "琥珀入职项目培训验收规则",
+        "text": "琥珀入职项目要求新员工完成信息安全课程并参加测验。测验成绩达到八十分才算通过；未通过者应在一周内重新学习并补考。"
+      }
+    ],
+    "source_keys": ["account", "training"],
+    "required_facts": [
+      {"source_key": "account", "phrase": "两个工作日", "accepted_draft_phrases": ["2个工作日"]},
+      {"source_key": "training", "phrase": "八十分", "accepted_draft_phrases": ["80分"]}
+    ]
+  },
+  {
+    "name": "harbor_order_delivery",
+    "role": "manager",
+    "question": "整理海桥订单交付项目的发货核对、异常上报和回执归档要求",
+    "documents": [
+      {
+        "key": "dispatch",
+        "title": "海桥订单交付项目发货核对规范",
+        "text": "海桥订单交付项目的发货清单须由仓库员和质检员双人复核，核对订单号、数量和批次后才能出库。"
+      },
+      {
+        "key": "exception",
+        "title": "海桥订单交付项目异常上报流程",
+        "text": "海桥订单交付项目发现缺件或破损时，现场负责人应在一小时内向客户经理报告，并在系统中登记照片与处理意见。"
+      },
+      {
+        "key": "receipt",
+        "title": "海桥订单交付项目回执归档办法",
+        "text": "海桥订单交付项目的客户签收回执由运营专员归档，纸质原件须保存七个自然日。缺少签收回执的订单不得标记为完成。"
+      }
+    ],
+    "source_keys": ["dispatch", "exception", "receipt"],
+    "required_facts": [
+      {"source_key": "dispatch", "phrase": "双人复核"},
+      {"source_key": "exception", "phrase": "一小时", "accepted_draft_phrases": ["1小时"]},
+      {"source_key": "receipt", "phrase": "七个自然日", "accepted_draft_phrases": ["7个自然日"]}
+    ]
+  },
+  {
+    "name": "sail_data_migration",
+    "role": "manager",
+    "question": "整理云舟数据迁移项目的备份留存和切换验收要求",
+    "documents": [
+      {
+        "key": "backup",
+        "title": "云舟数据迁移项目备份方案",
+        "text": "云舟数据迁移项目在正式切换前须完成全量备份并验证恢复，备份副本保留三十天。校验失败时不得开始正式迁移。"
+      },
+      {
+        "key": "acceptance",
+        "title": "云舟数据迁移项目切换验收清单",
+        "text": "云舟数据迁移项目的切换验收由业务负责人和数据库负责人共同签署。验收前应核对记录总数、抽样字段和业务查询结果。"
+      }
+    ],
+    "source_keys": ["backup", "acceptance"],
+    "required_facts": [
+      {"source_key": "backup", "phrase": "三十天", "accepted_draft_phrases": ["30天"]},
+      {"source_key": "acceptance", "phrase": "共同签署"}
+    ]
+  }
+]

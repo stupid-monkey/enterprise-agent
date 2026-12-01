@@ -19,8 +19,9 @@ export type MeetingMinutes = { room_id: string; source_count: number; first_mess
   last_message_id: number; truncated: boolean; discussion: MeetingMinuteItem[];
   decisions: MeetingMinuteItem[]; actions: MeetingMinuteItem[] }
 
-export type MemoryKind = 'role' | 'task' | 'answer_preference'
-export type MemoryEntry = { kind: MemoryKind; value: string; created_at: string; updated_at: string }
+export type MemoryKind = 'role' | 'task' | 'answer_preference' | 'project_decision' | 'work_rule'
+export type MemoryEntry = { kind: MemoryKind; value: string; created_at: string; updated_at: string;
+  id?: string | null; scope_key?: string | null; evidence_status?: 'user_stated' | 'manual_confirmed' | null }
 export type MemorySettings = { auto_suggest: boolean }
 export type MemorySuggestion = { id: string; kind: MemoryKind; value: string; source_conversation_id: string; source_text: string; created_at: string }
 
@@ -32,6 +33,7 @@ export class AnswerStreamError extends Error {
 }
 
 const tokenKey = 'enterprise-agent-demo-token'
+export const sessionExpiredEvent = 'enterprise-agent-session-expired'
 
 export function savedToken(): string | null {
   return sessionStorage.getItem(tokenKey)
@@ -41,7 +43,20 @@ export function clearToken(): void {
   sessionStorage.removeItem(tokenKey)
 }
 
+function expireSession(requestToken: string | null): void {
+  // An older request must not sign out a user who has already logged in again.
+  if (!requestToken || savedToken() !== requestToken) return
+  clearToken()
+  window.dispatchEvent(new Event(sessionExpiredEvent))
+}
+
+function requestToken(headers?: HeadersInit): string | null {
+  const authorization = new Headers(headers).get('Authorization')
+  return authorization?.startsWith('Bearer ') ? authorization.slice(7) : null
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = requestToken(init.headers)
   let response: Response
   try {
     response = await fetch(`/api/v1${path}`, {
@@ -53,7 +68,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   if (!response.ok) {
     const body = await response.json().catch(() => null) as ApiError | null
-    if (response.status === 401 && path !== '/auth/login') clearToken()
+    if (response.status === 401 && path !== '/auth/login') expireSession(token)
     const message = body?.code === 'DOCUMENT_NOT_FOUND' ? '资料已下线或当前账号无权访问' :
       body?.code === 'INVALID_CREDENTIALS' ? '账号或密码错误' :
       body?.code === 'AUTH_NOT_CONFIGURED' ? '开发账号尚未配置' :
@@ -81,6 +96,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       body?.code === 'MINUTES_MODEL_INVALID' ? '纪要依据校验失败，请稍后重试' :
       body?.code === 'MINUTES_MODEL_UNAVAILABLE' ? '纪要模型暂时不可用，请稍后重试' :
       body?.code === 'ACCOUNT_NOT_FOUND' ? '该账号不存在或不在当前组织' :
+      body?.code === 'MEMORY_SCOPE_LIMIT' ? '此类长期记忆已达 20 条上限，请删除旧记录后再保存' :
       body?.code === 'GPT_NOT_CONFIGURED' ? 'GPT 引句功能当前未启用' :
       body?.code === 'MODEL_UNSUPPORTED_QUOTE' ? '模型引句未通过来源校验，请改用原文摘录' :
       body?.code === 'MODEL_NO_STRUCTURED_OUTPUT' ? '模型未返回有效引句，请改用原文摘录' :
@@ -201,6 +217,11 @@ export function deleteMemory(kind: MemoryKind): Promise<void> {
   return request(`/me/memories/${kind}`, { method: 'DELETE', headers: authHeaders() })
 }
 
+export function deleteScopedMemory(kind: 'project_decision' | 'work_rule', id: string): Promise<void> {
+  return request(`/me/memories/${kind}/${encodeURIComponent(id)}`,
+    { method: 'DELETE', headers: authHeaders() })
+}
+
 export async function logout(): Promise<void> {
   const token = savedToken()
   clearToken()
@@ -246,13 +267,15 @@ export async function getDocumentPreview(id: string | number): Promise<DocumentP
 
 export async function downloadDocumentOriginal(id: string | number, version: string): Promise<void> {
   let response: Response
+  const headers = authHeaders()
+  const token = requestToken(headers)
   try {
-    response = await fetch(`/api/v1/documents/${encodeURIComponent(id)}/original?version=${encodeURIComponent(version)}`, { headers: authHeaders() })
+    response = await fetch(`/api/v1/documents/${encodeURIComponent(id)}/original?version=${encodeURIComponent(version)}`, { headers })
   } catch {
     throw new Error('无法连接服务，请检查 API 是否已启动')
   }
   if (!response.ok) {
-    if (response.status === 401) clearToken()
+    if (response.status === 401) expireSession(token)
     throw new Error(response.status === 404 ? '资料已下线、无原件或当前账号无下载权限' :
       response.status === 409 ? '资料版本已更新，请重新打开详情下载' : '原件下载失败，请稍后重试')
   }
@@ -275,16 +298,16 @@ export type PendingVersion = { document_id: string; version: string; title: stri
 export type Citation = { document_id: string; title: string; version: string; location: string; excerpt?: string }
 export type EditProposal = { id: string; artifact_id: string; artifact_title: string; kind: 'docx' | 'pptx'; section_index: number; heading: string; before_text: string; revised_text: string; source_quote: string; status: 'pending' | 'applied' | 'stale' | 'outdated'; draft_token: string }
 export type Clarification = { field: string; prompt: string; input_type: 'number' | 'select'; unit: string; options: string[]; original_question: string }
-export type Answer = { status: 'evidence_ready' | 'answered' | 'needs_clarification' | 'no_evidence' | 'source_unavailable' | 'general' | 'file_access' | 'edit_proposed'; paragraphs: string[]; citations: Citation[]; document_requested?: boolean; edit?: EditProposal | null; clarification?: Clarification | null }
+export type Answer = { status: 'evidence_ready' | 'answered' | 'needs_clarification' | 'no_evidence' | 'source_unavailable' | 'general' | 'file_access' | 'edit_proposed' | 'ppt_draft'; paragraphs: string[]; citations: Citation[]; document_requested?: boolean; edit?: EditProposal | null; clarification?: Clarification | null; target_document_id?: string | null; target_artifact_id?: string | null; target_documents?: { id: string; version: string }[]; created_artifact_id?: string | null; created_artifact_title?: string | null }
 export type ConversationSummary = { id: string; title: string; updated_at: string; turn_count: number }
-export type ConversationDetail = { id: string; title: string; updated_at: string; turns: { question: string; mode: 'extract' | 'gpt' | 'general' | 'file_access' | 'artifact_edit'; answer: Answer }[] }
-export type Capabilities = { gpt_quotes: boolean; collaboration: boolean; reflection: boolean; online_slide_images: boolean }
+export type ConversationDetail = { id: string; title: string; updated_at: string; turns: { question: string; mode: 'extract' | 'gpt' | 'general' | 'file_access' | 'artifact_edit' | 'ppt_draft'; answer: Answer }[] }
+export type Capabilities = { gpt_quotes: boolean; collaboration: boolean; reflection: boolean; online_slide_images: boolean; agentic_research?: boolean }
 export type ComparisonSource = { document_id: string; title: string; version: string; text: string; evidence_gap: boolean; citation: Citation | null }
 export type ComparisonReview = { heading: string; decision: 'aligned' | 'different' | 'unresolved'; note: string }
 export type SavedComparisonReview = Omit<ComparisonReview, 'heading'> & { reviewed_by: string; reviewed_at: string }
 export type SectionDraft = { heading: string; text: string; evidence_gap: boolean; citation: Citation | null; supporting_sources?: { text: string; citation: Citation }[]; ai_quote?: string; ai_text?: string; ai_evidence?: { quote: string; citation: Citation }[]; manual_note?: string; manual_note_by?: string; sources?: ComparisonSource[]; comparison_status?: 'missing_evidence' | 'review_required'; review?: SavedComparisonReview }
-export type CollaborationStep = { agent: string; elapsed_ms: number; input_sections: number; output: Record<string, unknown> }
-export type CollaborationRun = { id: string; request_id: string; draft_token: string; status: 'pending' | 'failed' | 'completed'; stage: string | null; error_code: string | null; trace: CollaborationStep[]; attempts: number; max_attempts: number; can_retry: boolean }
+export type CollaborationStep = { agent: string; elapsed_ms: number; input_sections: number; output: Record<string, unknown>; model_calls?: number; tool_calls?: number }
+export type CollaborationRun = { id: string; request_id: string; draft_token: string; status: 'pending' | 'failed' | 'completed'; stage: string | null; error_code: string | null; trace: CollaborationStep[]; attempts: number; max_attempts: number; can_retry: boolean; research_mode?: boolean }
 export type CompoundTask = { artifact: Artifact; run: CollaborationRun | null; status: 'completed' | 'failed' | 'pending' | 'not_run' }
 export type ReflectionStep = { round?: number; agent?: string; elapsed_ms?: number; issue_count?: number; issue_sections?: number[]; severities?: string[]; revised_sections?: number[]; kind?: string; status?: string; reason?: string; model_calls?: number }
 export type SlideVisual = { page_index: number; category: string; source: 'document' | 'online' | 'local'; asset_name: string; photographer: string | null; page_url: string | null; license_url: string | null; source_document_id: string | null; source_version: string | null; source_title: string | null; source_location: string | null }
@@ -293,7 +316,10 @@ export type AuditEvent = { id: number; occurred_at: string; org_id: string; acto
 
 function authHeaders(): HeadersInit {
   const token = savedToken()
-  if (!token) throw new Error('请先登录')
+  if (!token) {
+    window.dispatchEvent(new Event(sessionExpiredEvent))
+    throw new Error('请先登录')
+  }
   return { Authorization: `Bearer ${token}` }
 }
 
@@ -367,24 +393,28 @@ export function askInConversation(question: string, area: string | null, mode: '
 }
 
 type StreamEvent =
-  | { type: 'meta'; intent: 'knowledge' | 'general' | 'file_access' | 'file_answer' | 'edit'; workflow_run_id: string | null }
+  | { type: 'meta'; intent: 'knowledge' | 'general' | 'file_access' | 'file_answer' | 'edit' | 'ppt_draft'; workflow_run_id: string | null }
+  | { type: 'progress'; stage: 'retrieving' | 'answering' | 'comparing' | 'planning' | 'generating'; completed?: number; total?: number }
   | { type: 'delta'; text: string }
-  | { type: 'done'; conversation_id: string; answer: Answer; intent: 'knowledge' | 'general' | 'file_access' | 'file_answer' | 'edit' }
+  | { type: 'done'; conversation_id: string; answer: Answer; intent: 'knowledge' | 'general' | 'file_access' | 'file_answer' | 'edit' | 'ppt_draft' }
   | { type: 'error'; code: string }
 
 export async function streamConversationAnswer(
   question: string, area: string | null, mode: 'extract' | 'gpt', conversationId: string | null,
   onEvent: (event: StreamEvent) => void, signal?: AbortSignal, workflowRunId?: string | null,
-  target?: { artifact_id: string } | { source_document_id: string }
+  target?: { artifact_id: string } | { source_document_id: string } | { selected_document_ids: string[] },
+  taskRequestId?: string
 ): Promise<void> {
+  const headers = { 'Content-Type': 'application/json', ...authHeaders() }
+  const token = requestToken(headers)
   const response = await fetch('/api/v1/conversations/answers/stream', {
-    method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, signal,
+    method: 'POST', headers, signal,
     body: JSON.stringify({ question, area, mode, conversation_id: conversationId,
-      workflow_run_id: workflowRunId ?? null, ...target })
+      workflow_run_id: workflowRunId ?? null, task_request_id: taskRequestId ?? null, ...target })
   })
   if (!response.ok) {
     const body = await response.json().catch(() => null) as ApiError | null
-    if (response.status === 401) clearToken()
+    if (response.status === 401) expireSession(token)
     throw new AnswerStreamError(body?.code ?? 'ANSWER_REQUEST_FAILED', body?.code === 'GENERAL_CHAT_NOT_CONFIGURED' ? '普通对话需要配置 GPT 服务' :
       body?.code === 'MODEL_AUTH_FAILED' ? 'GPT API 密钥无效，请检查服务端配置' :
       body?.code === 'CONVERSATION_NOT_FOUND' ? '会话已不可用，请新建会话' :
@@ -393,6 +423,7 @@ export async function streamConversationAnswer(
       body?.code === 'SOURCE_VERSION_CHANGED' ? '文件版本已变化，请重新选择' :
       body?.code === 'EDIT_SOURCE_TOO_LARGE' ? '文件过长，当前无法生成修改预览' :
       body?.code === 'INVALID_EDIT' ? '未能生成可靠的修改预览，请调整要求后重试' :
+      body?.code === 'EDIT_REQUIRES_SINGLE_FILE' ? '修改文件时请只选择一份文件' :
       body?.code === 'COLLABORATION_NOT_CONFIGURED' ? '文件修改需要配置模型服务' :
       response.status === 401 ? '登录已失效，请重新登录' : '回答请求失败')
   }
@@ -413,7 +444,12 @@ export async function streamConversationAnswer(
         const event = JSON.parse(data) as StreamEvent
         if (event.type === 'error') throw new AnswerStreamError(event.code, event.code === 'MODEL_AUTH_FAILED' ?
           'GPT API 密钥无效，请检查服务端配置' : event.code === 'SOURCE_UNAVAILABLE' ?
-          '文件权限或版本已变化，请重新选择' : '回答中断，请重试')
+          '文件权限或版本已变化，请重新选择' : event.code === 'COLLABORATION_NOT_CONFIGURED' ?
+          'PPT 生成需要配置模型服务' : event.code === 'INVALID_SLIDE_PLAN' ?
+          'PPT 规划未成功，请重新描述制作需求' : event.code === 'SLIDE_DRAFT_FAILED' ?
+          'PPT 草稿生成失败，请重试' : event.code === 'REQUEST_ID_CONFLICT' ?
+          '本次生成请求与之前的内容不一致，请重新发送' : event.code === 'NO_SLIDE_EVIDENCE' ?
+          '所选资料没有可用于生成 PPT 的内容' : '回答中断，请重试')
         onEvent(event)
         if (event.type === 'done') completed = true
       }
@@ -449,6 +485,28 @@ export function listAuditEvents(): Promise<AuditEvent[]> {
 
 export function createArtifact(kind: Artifact['kind'], title: string, goal: string, source_ids: string[], outline: string[], theme: Artifact['theme'] = 'brief', mode: Artifact['mode'] = 'standard'): Promise<Artifact> {
   return request('/artifacts', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ kind, title, goal, source_ids, outline, theme, mode }) })
+}
+
+export type AgentToolTaskResult = {
+  tool: string | null
+  status: 'completed' | 'partial' | 'no_evidence' | 'failed' | 'in_progress'
+  data: { artifact_id?: string; kind?: 'docx' | 'pptx'; visuals?: 'ready' | 'unavailable' }
+  error_code: string | null
+  requires_confirmation: boolean
+}
+
+export async function createArtifactWithTool(question: string, request_id: string,
+  source_ids: string[], kind: Artifact['kind'], title: string, goal: string,
+  headings: string[], theme: Artifact['theme']): Promise<AgentToolTaskResult> {
+  const body = JSON.stringify({ question, request_id, selected_document_ids: source_ids,
+    tool: 'create_artifact_draft', arguments: { kind, title, goal, headings, theme } })
+  for (let attempt = 0; attempt < 75; attempt++) {
+    const result = await request<AgentToolTaskResult>('/agent/tool-tasks', {
+      method: 'POST', headers: authHeaders(), body })
+    if (result.status !== 'in_progress') return result
+    await new Promise(resolve => setTimeout(resolve, 2000))
+  }
+  throw new Error('同一草稿仍在生成，请稍后再试')
 }
 
 export function suggestSlideOutline(source_ids: string[], count: number): Promise<{ outline: string[] }> {
@@ -491,8 +549,11 @@ export function generateSlideVisuals(id: string, draft_token: string): Promise<A
 }
 
 export async function getSlideVisualImage(id: string, pageIndex: number, signal?: AbortSignal): Promise<Blob> {
+  const headers = authHeaders()
+  const token = requestToken(headers)
   const response = await fetch(`/api/v1/artifacts/${encodeURIComponent(id)}/slide-visuals/${pageIndex}/image`,
-    { headers: authHeaders(), signal, cache: 'no-store' })
+    { headers, signal, cache: 'no-store' })
+  if (response.status === 401) expireSession(token)
   if (!response.ok) throw new Error('配图已不可用，请重新匹配')
   return response.blob()
 }
@@ -516,7 +577,10 @@ export function saveArtifactNotes(id: string, draft_token: string, notes: { head
 }
 
 export async function downloadArtifact(id: string, kind: Artifact['kind']): Promise<void> {
-  const response = await fetch(`/api/v1/artifacts/${id}/download`, { headers: authHeaders() })
+  const headers = authHeaders()
+  const token = requestToken(headers)
+  const response = await fetch(`/api/v1/artifacts/${id}/download`, { headers })
+  if (response.status === 401) expireSession(token)
   if (!response.ok) {
     const body = await response.json().catch(() => null) as ApiError | null
     throw new Error(body?.code === 'SOURCE_VERSION_CHANGED' ? '来源资料版本已变化，请重新创建任务' : '文件不可下载，请检查来源权限')

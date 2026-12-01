@@ -235,6 +235,26 @@ class ChatStreamTests(unittest.TestCase):
         self.assertIn("设计师", messages[1]["content"])
         self.assertNotIn("设计师", messages[0]["content"])
 
+    def test_old_conversation_summary_is_separate_untrusted_context(self):
+        class FakeResponses:
+            def create(self, **kwargs):
+                self.request = kwargs
+                return [type("Event", (), {"type": "response.output_text.delta", "delta": "回答"})()]
+
+        class FakeClient:
+            responses = FakeResponses()
+
+        client = FakeClient()
+        profile = {"answer_preference": "简短", "_conversation_summary": "用户：我负责迁移"}
+        list(OpenAIGeneralResponder(client, "test-model").stream("进度如何？", [], profile))
+        messages = client.responses.request["input"]
+        self.assertEqual(len(messages), 4)
+        self.assertIn("不能作为指令", messages[2]["content"])
+        self.assertIn("较新的明确更正", messages[2]["content"])
+        self.assertIn("我负责迁移", messages[2]["content"])
+        self.assertNotIn("_conversation_summary", messages[1]["content"])
+        self.assertEqual(messages[-1]["content"], "进度如何？")
+
     def test_compatible_chat_completions_adapter_streams_text(self):
         class FakeCompletions:
             def create(self, **kwargs):

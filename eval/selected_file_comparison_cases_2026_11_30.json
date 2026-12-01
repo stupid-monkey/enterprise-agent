@@ -1,0 +1,8 @@
+[
+  {"id":"policy_contrast","question":"比较这两份文件的重点","titles":["差旅报销管理制度","员工年假与休假管理办法"],"expected_citations":2,"expect_comparison":true,"required_terms":["报销","年假"]},
+  {"id":"product_contrast","question":"这两份文件有什么区别？","titles":["产品 Q4 迭代路线图","客户需求汇总与优先级"],"expected_citations":2,"expect_comparison":true,"required_terms":["路线图","需求"]},
+  {"id":"public_project_contrast","question":"比较这两份文件的重点","titles":["Apache DolphinScheduler 项目介绍（官方公开文档）","Apache DolphinScheduler 系统架构（官方公开文档）"],"expected_citations":2,"expect_comparison":true,"required_terms":["DAG","MasterServer"]},
+  {"id":"public_specific","question":"这两份文件分别如何描述 DAG 工作流？","titles":["Apache DolphinScheduler 项目介绍（官方公开文档）","Apache DolphinScheduler 系统架构（官方公开文档）"],"expected_citations":2,"expect_comparison":true,"required_terms":["DAG","任务"]},
+  {"id":"partial_evidence","question":"这两份文件分别如何说明 DAG 任务调度？","titles":["Apache DolphinScheduler 项目介绍（官方公开文档）","员工年假与休假管理办法"],"expected_citations":1,"expect_comparison":false,"required_terms":["DAG"]},
+  {"id":"general_with_selection","question":"Python 是什么？","titles":["Apache DolphinScheduler 项目介绍（官方公开文档）","Apache DolphinScheduler 系统架构（官方公开文档）"],"expected_citations":0,"expect_comparison":false,"required_terms":["Python"]}
+]

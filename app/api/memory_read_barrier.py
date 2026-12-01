@@ -1,8 +1,4 @@
-"""Opt-in source liveness check before exposing experimental PostgreSQL memory.
-
-The production API still reads SQLite memories. A future PostgreSQL reader must
-use this adapter while conversations remain authoritative in SQLite.
-"""
+"""Source liveness adapter for deployments with SQLite-owned conversations."""
 
 from app.api.conversations import ConversationRepository
 from app.api.pg_user_memories import PgUserMemoryRepository
@@ -19,8 +15,18 @@ def list_memories_with_source_barrier(subject: Subject,
     read failure propagates; callers must not fall back to the raw PG result.
     """
     facts = memories.list_for(subject)
-    sources = {fact["source_conversation_id"] for fact in facts
-               if fact["origin"] == "auto" and fact.get("source_conversation_id")}
-    live = conversations.owned_source_ids(subject, sources)
-    return [fact for fact in facts if fact["origin"] != "auto"
-            or fact.get("source_conversation_id") in live]
+    source_ids = {source for fact in facts if fact["origin"] == "auto"
+                  for source in fact.get("source_conversation_ids",
+                                         [fact.get("source_conversation_id")]) if source}
+    live = conversations.owned_source_ids(subject, source_ids)
+    visible = []
+    for fact in facts:
+        if fact["origin"] != "auto":
+            visible.append(fact)
+            continue
+        current = [source for source in fact.get("source_conversation_ids",
+                   [fact.get("source_conversation_id")]) if source in live]
+        if current:
+            visible.append({**fact, "source_conversation_id": current[-1],
+                            "source_conversation_ids": current})
+    return visible
