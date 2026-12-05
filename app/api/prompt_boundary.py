@@ -89,18 +89,21 @@ def safe_evidence_text(value: str) -> str:
     return "\n".join(part for part in pieces if not is_instruction_line(part))
 
 
-def _source_view(value: object) -> object:
+_EXTERNAL_FIELDS = frozenset({
+    "text", "excerpt", "quote", "current_text", "evidence_text",
+    "supporting_evidence", "sources", "candidate_spans", "excerpts",
+    "title", "file_title", "heading", "quotes", "evidence_sections",
+    "sections", "candidates", "citations", "answer",
+})
+
+
+def _source_view(value: object, *, external: bool = False) -> object:
     if isinstance(value, str):
-        return safe_evidence_text(value)
-    if isinstance(value, list):
-        return [_source_view(item) for item in value]
+        return safe_evidence_text(value) if external else value
+    if isinstance(value, (list, tuple)):
+        return [_source_view(item, external=external) for item in value]
     if isinstance(value, dict):
-        return {key: (_source_view(item) if key in {
-                    "text", "excerpt", "quote", "current_text", "evidence_text",
-                    "supporting_evidence", "sources", "candidate_spans", "excerpts",
-                    "title", "file_title", "heading",
-                    "quotes", "evidence_sections", "sections", "candidates",
-                    "sources", "answer"} else item)
+        return {key: _source_view(item, external=external or key in _EXTERNAL_FIELDS)
                 for key, item in value.items()}
     return value
 

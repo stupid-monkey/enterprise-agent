@@ -6,6 +6,7 @@ import logging
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Callable
 
 from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -104,13 +105,14 @@ def compact_slide_headings(headings: list[str]) -> list[str]:
     return result
 
 
-def classify_selected_intent(question: str, titles: list[str], model) -> str:
+def classify_selected_intent(question: str, titles: list[str], model,
+                             source_guard: Callable[[], bool] | None = None) -> str:
     """Choose whether a selected file is relevant before any source search."""
     fallback = route_file_intent(question)
     if (model is None and re.search(r"ppt|幻灯片|演示文稿", question, re.IGNORECASE)
             and re.search(r"制作|生成|创建|做一份|做个|整理成|转成|转为", question)):
         fallback = "create_ppt"
-    if fallback == "general" or model is None:
+    if fallback == "general" or model is None or (source_guard is not None and not source_guard()):
         return fallback
     try:
         payload = {"question": question, "file_title": titles[0]}
@@ -309,14 +311,30 @@ def create_file_conversation_handlers(conversation_question, conversation_answer
         model = None
         if request.app.state.collaboration_enabled:
             model = request.app.state.collaboration_model or OpenAICollaborationModel()
+        approval_blocked = bool(model is not None and selected_files and not all(
+            documents.model_use_allowed(subject, record.document_id, record.version)
+            for record, _ in selected_files))
+        if approval_blocked:
+            model = None
         started = time.monotonic()
         titles = [record.title for record, _ in selected_files] if selected_files else [title]
-        intent = classify_selected_intent(body.question, titles, model)
+        brief = body.presentation_brief.model_dump() if body.presentation_brief else None
+        intent = "create_ppt" if brief is not None else classify_selected_intent(
+            body.question, titles, model,
+            source_guard=lambda: all(documents.model_use_allowed(
+                subject, record.document_id, record.version) for record, _ in selected_files)
+                if selected_files else (
+                    (current := artifacts.get(subject, body.artifact_id, documents)) is not None
+                    and current["source_status"] == "current"
+                    and current["draft_token"] == version))
         logger.info("Selected file intent=%s source_count=%d latency_ms=%d",
                     intent, len(titles), round((time.monotonic() - started) * 1000))
 
         if intent == "general":
             return general_stream()
+
+        if approval_blocked and intent not in ("permission_read", "permission_download"):
+            raise HTTPException(status_code=409, detail="MODEL_USE_APPROVAL_REQUIRED")
 
         if (intent in ("permission_read", "permission_download") and len(selected_ids) == 1
                 and model_permission_fallback_allowed(body.question)):
@@ -332,7 +350,10 @@ def create_file_conversation_handlers(conversation_question, conversation_answer
             if selected_ids:
                 return all((current := documents.text_for(subject, record.document_id,
                                                             ResourceAction.READ)) is not None
-                           and current[0].version == record.version for record, _ in selected_files)
+                           and current[0].version == record.version
+                           and (model is None or documents.model_use_allowed(
+                               subject, record.document_id, record.version))
+                           for record, _ in selected_files)
             current = artifacts.get(subject, body.artifact_id, documents)
             return current is not None and current["source_status"] == "current" and current["draft_token"] == version
 
@@ -351,18 +372,20 @@ def create_file_conversation_handlers(conversation_question, conversation_answer
                     "owner": subject.user_id, "conversation": body.conversation_id,
                     "question": body.question, "sources": selected_ids,
                     "versions": [record.version for record, _ in selected_files],
+                    "presentation_brief": brief,
                 }, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:48]
+                source_briefs, source_max_pages = slide_source_plan(selected_files)
                 try:
                     existing = artifacts.composed_for(
                         subject, documents, question=body.question,
                         request_id="tool:" + request_id,
-                        input_hash=_input_fingerprint(body.question, scope, None))
+                        input_hash=_input_fingerprint(body.question, scope, None, brief))
                     if existing is not None:
                         choice = {"tool": "create_artifact_draft", "arguments": {
                             "kind": "pptx", "title": existing["title"], "goal": existing["goal"],
                             "headings": existing["outline"], "theme": existing["theme"]}}
                     else:
-                        source_briefs, max_pages = slide_source_plan(selected_files)
+                        max_pages = min(source_max_pages, brief["page_count"]) if brief and brief["page_count"] else source_max_pages
                         if not any(brief["excerpt"].strip() for brief in source_briefs):
                             yield event("error", {"code": "NO_SLIDE_EVIDENCE"})
                             return
@@ -370,8 +393,12 @@ def create_file_conversation_handlers(conversation_question, conversation_answer
                             subject, documents, selected_ids, 10) or []
                         candidate_headings = [heading for heading in candidate_headings
                                               if not is_instruction_line(heading)]
+                        if not still_current():
+                            yield event("error", {"code": "SOURCE_UNAVAILABLE"})
+                            return
                         choice = model.complete("tool_router", {
                             "question": body.question,
+                            "presentation_brief": brief,
                             "sources": source_briefs,
                             "max_pages": max_pages,
                             "selected_file_titles": [record.title for record, _ in selected_files],
@@ -401,6 +428,10 @@ def create_file_conversation_handlers(conversation_question, conversation_answer
                 if existing is None:
                     choice["arguments"]["headings"] = compact_slide_headings(
                         choice["arguments"]["headings"][:max_pages])
+                    if brief:
+                        choice["arguments"]["theme"] = brief["theme"]
+                        choice["arguments"]["goal"] = (
+                            f"用途：{brief['purpose']}；受众：{brief['audience']}；重点：{brief['focus']}")[:500]
                 if not still_current():
                     yield event("error", {"code": "SOURCE_UNAVAILABLE"})
                     return
@@ -409,7 +440,8 @@ def create_file_conversation_handlers(conversation_question, conversation_answer
                     body.question, scope, subject, documents, artifacts,
                     collaboration_runs_repository(), model, request_id,
                     photo_provider=request.app.state.slide_photo_provider,
-                    selection=choice, fingerprint_selection=False)
+                    selection=choice, fingerprint_selection=False,
+                    fingerprint_context=brief)
                 for _ in range(75):
                     if result["status"] != "in_progress":
                         break
@@ -418,7 +450,8 @@ def create_file_conversation_handlers(conversation_question, conversation_answer
                         body.question, scope, subject, documents, artifacts,
                         collaboration_runs_repository(), model, request_id,
                         photo_provider=request.app.state.slide_photo_provider,
-                        selection=choice, fingerprint_selection=False)
+                        selection=choice, fingerprint_selection=False,
+                        fingerprint_context=brief)
                 artifact_id = result["data"].get("artifact_id")
                 item = artifacts.get(subject, artifact_id, documents) if artifact_id else None
                 if item is None or item["source_status"] != "current" or not still_current():
@@ -426,7 +459,9 @@ def create_file_conversation_handlers(conversation_question, conversation_answer
                     return
                 text = ("PPT 初稿已生成，请逐页核对内容、引用和配图后导出。" if result["status"] == "completed"
                         else "PPT 提纲已保存，部分 AI 生成步骤尚未完成；可打开草稿继续生成。")
-                if existing is None and len(item["outline"]) == max_pages and max_pages < 10:
+                if brief and brief["page_count"] and brief["page_count"] > source_max_pages:
+                    text += f" 你希望生成 {brief['page_count']} 页，所选资料仅支持约 {source_max_pages} 页，已按证据量缩减。"
+                elif existing is None and len(item["outline"]) == max_pages and max_pages < 10:
                     text += f" 本次按所选资料的信息量生成 {max_pages} 页。"
                 answer = AnswerResponse(
                     status="ppt_draft", paragraphs=[text], citations=[],
@@ -520,8 +555,11 @@ def create_file_conversation_handlers(conversation_question, conversation_answer
                 prepared.append((source_record, source_content, safe_content,
                                  hybrid_evidence, evidence, payload))
 
-            def complete_file(payload: dict | None) -> dict | None:
-                if payload is None or model is None:
+            def complete_file(source_record, payload: dict | None) -> dict | None:
+                if payload is None or model is None or not still_current():
+                    return None
+                if (source_record is not None and not documents.model_use_allowed(
+                        subject, source_record.document_id, source_record.version)):
                     return None
                 try:
                     output = model.complete("file_answer", payload)
@@ -539,7 +577,7 @@ def create_file_conversation_handlers(conversation_question, conversation_answer
             if len(active_payloads) > 1:
                 # Completion events may arrive out of order; answers keep selected-file order.
                 with ThreadPoolExecutor(max_workers=min(3, len(active_payloads))) as executor:
-                    pending = {executor.submit(complete_file, payload): index
+                    pending = {executor.submit(complete_file, prepared[index][0], payload): index
                                for index, payload in active_payloads}
                     for completed, future in enumerate(as_completed(pending), start=1):
                         outputs[pending[future]] = future.result()
@@ -547,7 +585,7 @@ def create_file_conversation_handlers(conversation_question, conversation_answer
                                                  "total": len(active_payloads)})
             elif active_payloads:
                 index, payload = active_payloads[0]
-                outputs[index] = complete_file(payload)
+                outputs[index] = complete_file(prepared[index][0], payload)
                 yield event("progress", {"stage": "answering", "completed": 1, "total": 1})
             model_ms = round((time.monotonic() - model_started) * 1000)
 
@@ -601,6 +639,9 @@ def create_file_conversation_handlers(conversation_question, conversation_answer
                 yield event("progress", {"stage": "comparing"})
                 comparison = ""
                 try:
+                    if not still_current():
+                        yield event("error", {"code": "SOURCE_UNAVAILABLE"})
+                        return
                     synthesis = model.complete("file_compare", {
                         "question": body.question, "sources": comparison_sources})
                     comparison = validated_comparison(

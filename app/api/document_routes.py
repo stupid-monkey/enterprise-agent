@@ -34,6 +34,10 @@ class DocumentPreview(DocumentDetail):
     truncated: bool
 
 
+class ModelUseApprovalRequest(BaseModel):
+    version: str
+
+
 def document_summary(record: DocumentRecord) -> DocumentSummary:
     visibility = {
         "organization": "内部公开", "department": "部门受限", "allowlist": "机密",
@@ -140,6 +144,40 @@ def register_document_routes(
             record_event(request, subject, "document.publish", "document", document_id, "denied")
             raise HTTPException(status_code=404, detail="DOCUMENT_NOT_FOUND")
         record_event(request, subject, "document.publish", "document", document_id, "success")
+
+    @app.get("/api/v1/documents/{document_id}/model-use")
+    def model_use_status(document_id: str, request: Request,
+                         subject: Subject = Depends(current_subject)):
+        status = request.app.state.documents.model_use_status(subject, document_id)
+        if status is None:
+            raise HTTPException(status_code=404, detail="DOCUMENT_NOT_FOUND")
+        return status
+
+    @app.post("/api/v1/documents/{document_id}/model-use/approve", status_code=204)
+    def approve_model_use(document_id: str, body: ModelUseApprovalRequest,
+                          request: Request, subject: Subject = Depends(current_subject)):
+        try:
+            approved = request.app.state.documents.approve_model_use(
+                subject, document_id, body.version)
+        except OriginalVersionChanged as exc:
+            raise HTTPException(status_code=409, detail="DOCUMENT_VERSION_CHANGED") from exc
+        if not approved:
+            record_event(request, subject, "document.model_use.approve", "document", document_id, "denied")
+            raise HTTPException(status_code=404, detail="DOCUMENT_NOT_FOUND")
+        record_event(request, subject, "document.model_use.approve", "document", document_id, "success")
+
+    @app.post("/api/v1/documents/{document_id}/model-use/revoke", status_code=204)
+    def revoke_model_use(document_id: str, body: ModelUseApprovalRequest,
+                         request: Request, subject: Subject = Depends(current_subject)):
+        try:
+            revoked = request.app.state.documents.revoke_model_use(
+                subject, document_id, body.version)
+        except OriginalVersionChanged as exc:
+            raise HTTPException(status_code=409, detail="DOCUMENT_VERSION_CHANGED") from exc
+        if not revoked:
+            record_event(request, subject, "document.model_use.revoke", "document", document_id, "denied")
+            raise HTTPException(status_code=404, detail="DOCUMENT_NOT_FOUND")
+        record_event(request, subject, "document.model_use.revoke", "document", document_id, "success")
 
     @app.post("/api/v1/documents/{document_id}/versions", status_code=201)
     async def upload_document_version(document_id: str, request: Request, file: UploadFile = File(...),

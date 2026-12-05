@@ -26,6 +26,15 @@ class CalculateArguments(BaseModel):
         description="Arithmetic operation applied to a and b in that order")
 
 
+def safe_tool_label(value: str) -> str:
+    """Keep a harmless title line when an injected line invalidates the full label."""
+    clean = safe_evidence_text(value).strip()
+    if clean:
+        return clean
+    return next((clean for line in value.splitlines()
+                 if (clean := safe_evidence_text(line).strip())), "")
+
+
 def search_authorized(query: str, subject: Subject,
                       documents: DocumentRepository, *, area: str | None = None,
                       limit: int = 3,
@@ -45,6 +54,7 @@ def search_authorized(query: str, subject: Subject,
         if not safe_lines:
             continue
         evidence.append({"document_id": hit.document.document_id,
-                         "title": hit.document.title, "version": hit.document.version,
+                         "title": safe_tool_label(hit.document.title),
+                         "version": hit.document.version,
                          "location": hit.location, "text": safe_text[:450]})
     return evidence

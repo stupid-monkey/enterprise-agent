@@ -74,7 +74,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       body?.code === 'AUTH_NOT_CONFIGURED' ? '开发账号尚未配置' :
       body?.code === 'INVALID_FILE' ? '文件格式或大小不符合要求（最大 8 MB）' :
       body?.code === 'UNREADABLE_FILE' ? '文件没有可提取的文字内容' :
-      body?.code === 'SOURCE_NOT_ALLOWED' ? '来源资料已撤权或不可用于生成' :
+      body?.code === 'SOURCE_NOT_ALLOWED' ? '来源资料已撤权或尚未获准用于 AI 处理' :
+      body?.code === 'MODEL_USE_APPROVAL_REQUIRED' ? '机密资料尚未获准用于 AI 处理，请在资料详情中审批当前版本' :
+      body?.code === 'SOURCE_UNAVAILABLE' ? '来源权限、版本或 AI 处理许可已变化，请重新核对资料' :
+      body?.code === 'DOCUMENT_VERSION_CHANGED' ? '资料版本已变化，请重新打开资料详情后操作' :
       body?.code === 'COMPOSITION_NO_EVIDENCE' ? '当前可用于生成的资料中没有匹配依据，请调整问题或资料权限' :
       body?.code === 'COMPOSITION_PLAN_INVALID' ? '文档规划结果未通过校验，请稍后重试' :
       body?.code === 'COMPOSITION_INPUT_TOO_LARGE' ? '问题及候选资料过长，请缩小整理范围后重试' :
@@ -358,6 +361,19 @@ export function publishDocument(id: string | number): Promise<void> {
   return request(`/documents/${id}/publish`, { method: 'POST', headers: authHeaders() })
 }
 
+export type ModelUseStatus = { document_id: string; version: string;
+  approval_required: boolean; approved: boolean }
+
+export function getModelUseStatus(id: string | number): Promise<ModelUseStatus> {
+  return request(`/documents/${encodeURIComponent(id)}/model-use`, { headers: authHeaders() })
+}
+
+export function setModelUseApproval(id: string | number, version: string,
+                                    approve: boolean): Promise<void> {
+  return request(`/documents/${encodeURIComponent(id)}/model-use/${approve ? 'approve' : 'revoke'}`,
+    { method: 'POST', headers: authHeaders(), body: JSON.stringify({ version }) })
+}
+
 export function getCapabilities(): Promise<Capabilities> {
   return request('/capabilities', { headers: authHeaders() })
 }
@@ -399,18 +415,23 @@ type StreamEvent =
   | { type: 'done'; conversation_id: string; answer: Answer; intent: 'knowledge' | 'general' | 'file_access' | 'file_answer' | 'edit' | 'ppt_draft' }
   | { type: 'error'; code: string }
 
+export type PresentationBrief = {
+  purpose: string; audience: string; focus: string; page_count: number | null; theme: 'brief' | 'strategy'
+}
+
 export async function streamConversationAnswer(
   question: string, area: string | null, mode: 'extract' | 'gpt', conversationId: string | null,
   onEvent: (event: StreamEvent) => void, signal?: AbortSignal, workflowRunId?: string | null,
   target?: { artifact_id: string } | { source_document_id: string } | { selected_document_ids: string[] },
-  taskRequestId?: string
+  taskRequestId?: string, presentationBrief?: PresentationBrief
 ): Promise<void> {
   const headers = { 'Content-Type': 'application/json', ...authHeaders() }
   const token = requestToken(headers)
   const response = await fetch('/api/v1/conversations/answers/stream', {
     method: 'POST', headers, signal,
     body: JSON.stringify({ question, area, mode, conversation_id: conversationId,
-      workflow_run_id: workflowRunId ?? null, task_request_id: taskRequestId ?? null, ...target })
+      workflow_run_id: workflowRunId ?? null, task_request_id: taskRequestId ?? null,
+      presentation_brief: presentationBrief ?? null, ...target })
   })
   if (!response.ok) {
     const body = await response.json().catch(() => null) as ApiError | null
@@ -420,6 +441,9 @@ export async function streamConversationAnswer(
       body?.code === 'CONVERSATION_NOT_FOUND' ? '会话已不可用，请新建会话' :
       body?.code === 'WORKFLOW_NOT_FOUND' ? '运行已不可用，请重新提问' :
       body?.code === 'DOCUMENT_NOT_FOUND' || body?.code === 'ARTIFACT_NOT_FOUND' ? '文件已不可用，请重新选择' :
+      body?.code === 'MODEL_USE_APPROVAL_REQUIRED' ? '机密资料尚未获准用于 AI 处理，请在资料详情中审批当前版本' :
+      body?.code === 'SOURCE_UNAVAILABLE' ? '文件权限、版本或 AI 处理许可已变化，请重新核对资料' :
+      body?.code === 'SOURCE_NOT_ALLOWED' ? '来源资料已撤权或尚未获准用于 AI 处理' :
       body?.code === 'SOURCE_VERSION_CHANGED' ? '文件版本已变化，请重新选择' :
       body?.code === 'EDIT_SOURCE_TOO_LARGE' ? '文件过长，当前无法生成修改预览' :
       body?.code === 'INVALID_EDIT' ? '未能生成可靠的修改预览，请调整要求后重试' :
@@ -444,7 +468,7 @@ export async function streamConversationAnswer(
         const event = JSON.parse(data) as StreamEvent
         if (event.type === 'error') throw new AnswerStreamError(event.code, event.code === 'MODEL_AUTH_FAILED' ?
           'GPT API 密钥无效，请检查服务端配置' : event.code === 'SOURCE_UNAVAILABLE' ?
-          '文件权限或版本已变化，请重新选择' : event.code === 'COLLABORATION_NOT_CONFIGURED' ?
+          '文件权限、版本或 AI 处理许可已变化，请重新核对资料' : event.code === 'COLLABORATION_NOT_CONFIGURED' ?
           'PPT 生成需要配置模型服务' : event.code === 'INVALID_SLIDE_PLAN' ?
           'PPT 规划未成功，请重新描述制作需求' : event.code === 'SLIDE_DRAFT_FAILED' ?
           'PPT 草稿生成失败，请重试' : event.code === 'REQUEST_ID_CONFLICT' ?

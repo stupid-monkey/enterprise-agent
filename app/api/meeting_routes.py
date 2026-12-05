@@ -133,6 +133,8 @@ def register_meeting_routes(
         selected.reverse()
         payload = [{key: message[key] for key in ("id", "sender_id", "created_at", "text")}
                    for message in selected]
+        if repository.get(subject, room_id) is None:
+            raise HTTPException(status_code=404, detail="ROOM_NOT_FOUND")
         try:
             model = request.app.state.minutes_model or OpenAIMinutesModel()
             draft = validate_minutes(model.select(payload), selected)

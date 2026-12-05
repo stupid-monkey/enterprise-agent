@@ -136,7 +136,10 @@ class CollaborationRunRepository:
                                                   interrupt_before=["supervisor"], limits=self._limits,
                                                   research_subject=subject,
                                                   research_documents=documents,
-                                                  research_model=research_model)
+                                                  research_model=research_model,
+                                                  source_guard=lambda: all(
+                                                      documents.model_use_allowed(subject, document_id, version)
+                                                      for document_id, version in item["source_versions"].items()))
                 try:
                     snapshot = graph.get_state(config)
                     if not snapshot.values:

@@ -4,7 +4,7 @@ import json
 import os
 import time
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Callable, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -183,7 +183,8 @@ def _has_support(text: str, quote: str) -> bool:
 
 
 def run_reflection(item: dict, model: ReflectionModel,
-                   *, limits: ReflectionLimits | None = None) -> dict:
+                   *, limits: ReflectionLimits | None = None,
+                   source_guard: Callable[[], bool] | None = None) -> dict:
     """Critique and revise only model-generated text while preserving source evidence."""
     limits = limits or ReflectionLimits()
     if (limits.max_rounds < 1 or limits.max_rounds > 2 or limits.max_model_calls < 2
@@ -203,6 +204,8 @@ def run_reflection(item: dict, model: ReflectionModel,
         calls += 1
         critic_started = time.monotonic()
         try:
+            if source_guard is not None and not source_guard():
+                raise ReflectionInvalid("SOURCE_UNAVAILABLE")
             issues = _validate_issues(model.complete("critic", payload), sections)
         except ReflectionInvalid:
             raise
@@ -231,6 +234,8 @@ def run_reflection(item: dict, model: ReflectionModel,
         calls += 1
         reviser_started = time.monotonic()
         try:
+            if source_guard is not None and not source_guard():
+                raise ReflectionInvalid("SOURCE_UNAVAILABLE")
             revisions = ReviserOutput.model_validate(model.complete("reviser", revision_payload)).revisions
         except ReflectionInvalid:
             raise

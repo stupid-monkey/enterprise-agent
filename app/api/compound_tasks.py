@@ -107,6 +107,9 @@ def _plan(question: str, subject: Subject, documents: DocumentRepository,
     payload = {"question": question, "kind": "docx", "candidates": candidates}
     if len(json.dumps(payload, ensure_ascii=False)) > 8000:
         raise CollaborationInvalid("COMPOSITION_INPUT_TOO_LARGE")
+    if not all(documents.model_use_allowed(subject, candidate["document_id"],
+                                           candidate["version"]) for candidate in candidates):
+        raise CollaborationInvalid("SOURCE_UNAVAILABLE")
     started = time.monotonic()
     output = model.complete("compose_supervisor", payload)
     elapsed = time.monotonic() - started

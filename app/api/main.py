@@ -6,12 +6,13 @@ import threading
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.api.auth import LocalAuth, account_from_environment
 from app.api.answer_style import classify_answer_style, format_grounded_paragraphs
@@ -102,6 +103,23 @@ class AccessChange(BaseModel):
 
 
 
+class PresentationBrief(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    purpose: str = Field(min_length=2, max_length=160)
+    audience: str = Field(min_length=2, max_length=100)
+    focus: str = Field(min_length=2, max_length=500)
+    page_count: int | None = Field(default=None, ge=1, le=10, strict=True)
+    theme: Literal["brief", "strategy"] = "brief"
+
+    @field_validator("purpose", "audience", "focus")
+    @classmethod
+    def nonblank(cls, value: str) -> str:
+        stripped = value.strip()
+        if len(stripped) < 2:
+            raise ValueError("PRESENTATION_FIELD_REQUIRED")
+        return stripped
+
+
 class ConversationQuestion(QuestionRequest):
     conversation_id: str | None = None
     mode: str = "extract"
@@ -110,6 +128,7 @@ class ConversationQuestion(QuestionRequest):
     source_document_id: str | None = Field(default=None, min_length=1, max_length=80)
     selected_document_ids: list[str] = Field(default_factory=list, max_length=10)
     task_request_id: str | None = Field(default=None, min_length=8, max_length=80)
+    presentation_brief: PresentationBrief | None = None
 
 
 class ConversationAnswer(BaseModel):
@@ -220,7 +239,10 @@ def create_app(auth: LocalAuth | None = None, documents: DocumentRepository | No
     app.state.documents = (documents if documents is not None else
                            DocumentRepository(catalog_path, seed_demo=local_demo and auth is None,
                                               search_cache=search_cache,
-                                              record_index_events=shadow_outbox))
+                                              record_index_events=shadow_outbox,
+                                              require_sensitive_model_approval=(
+                                                  os.getenv("REQUIRE_SENSITIVE_MODEL_APPROVAL", "true").lower()
+                                                  != "false")))
     hybrid_url = os.getenv("HYBRID_SEARCH_URL", "").strip() if auth is None else ""
     app.state.hybrid_client = (HybridCandidateClient(hybrid_url)
                                if os.getenv("ENABLE_HYBRID_FALLBACK", "false").lower() == "true"
@@ -579,7 +601,8 @@ def create_app(auth: LocalAuth | None = None, documents: DocumentRepository | No
             answer.document_requested = True
         return answer
 
-    def resolve_answer_conditions(question: str, answer: AnswerResponse) -> AnswerResponse:
+    def resolve_answer_conditions(question: str, answer: AnswerResponse,
+                                  request: Request, subject: Subject) -> AnswerResponse:
         if answer.status != "evidence_ready" or not answer.citations:
             return answer
         evidence = [ConditionEvidence(citation.title, (citation.excerpt or "") + "\n" +
@@ -589,6 +612,10 @@ def create_app(auth: LocalAuth | None = None, documents: DocumentRepository | No
             return answer
         decision = local_year_entitlement(question, evidence)
         if decision is None:
+            if not all(request.app.state.documents.model_use_allowed(
+                    subject, citation.document_id, citation.version)
+                    for citation in answer.citations):
+                return answer
             try:
                 decision = (condition_resolver or OpenAIConditionResolver()).resolve(question, evidence)
             except Exception as exc:

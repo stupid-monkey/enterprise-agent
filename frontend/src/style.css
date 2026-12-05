@@ -465,7 +465,7 @@
 .auth-input-wrap>svg{margin-left:15px;flex:none}
 .auth-input-wrap:hover{border-color:#afc9bb}
 .auth-input-wrap:focus-within{border-color:var(--auth-green);box-shadow:0 0 0 3px #087f6c18;color:var(--auth-green)}
-.auth-form .auth-input-wrap input{width:100%;min-width:0;height:100%;padding:0 13px;border:0;border-radius:9px;background:transparent;color:var(--auth-ink);font-size:14px;font-weight:450;outline:0;box-shadow:none}
+.auth-form .auth-input-wrap input{display:block;flex:1 1 auto;width:100%;min-width:0;height:100%;margin:0;padding:0 13px;border:0;border-radius:9px;background:transparent;color:var(--auth-ink);font-size:14px;font-weight:450;outline:0;box-shadow:none}
 .auth-form .auth-input-wrap input::placeholder{color:#a0afa6}
 .auth-form .auth-input-wrap input:focus,.auth-form .auth-input-wrap input:focus-visible{border:0;outline:0;box-shadow:none}
 .auth-form .auth-input-wrap input:-webkit-autofill,.auth-form .auth-input-wrap input:-webkit-autofill:hover,.auth-form .auth-input-wrap input:-webkit-autofill:focus{-webkit-text-fill-color:var(--auth-ink);-webkit-box-shadow:0 0 0 100px #fff inset;box-shadow:0 0 0 100px #fff inset;caret-color:var(--auth-ink);transition:background-color 9999s ease-out}
@@ -684,6 +684,10 @@
 .composer-attachment>svg{color:var(--brand);flex:none}
 .composer-attachment button{width:19px!important;height:19px!important;flex:none;display:grid;place-items:center;padding:0;border:0;border-radius:5px;background:transparent;color:#819389}
 .composer-attachment button:hover{background:#e5efe8;color:var(--brand-dark)}
+.composer-approval-notice{display:flex;align-items:flex-start;gap:7px;margin:0 14px 7px;padding:7px 9px;border-radius:8px;background:#fbf7ee;color:#785d32;font-size:11px;line-height:1.5}
+.composer-approval-notice>svg{flex:none;margin-top:1px}.composer-approval-notice>span{min-width:0;flex:1;overflow-wrap:anywhere}
+.composer-approval-notice>button{flex:none;padding:0;border:0;background:transparent;color:#6c5230;font:inherit;font-weight:650;text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.composer-approval-notice>button:hover{color:#3f321e}
 .edit-menu-panel{width:258px;border-color:var(--line);border-radius:12px;box-shadow:0 12px 28px #183e2b1a}
 .edit-menu[open]:has(.edit-menu-browser) .edit-menu-panel{width:min(390px,calc(100vw - 28px))}
 .edit-menu-actions{padding:5px}
@@ -691,6 +695,9 @@
 .edit-menu-actions button svg:first-child{color:var(--brand)}
 .edit-menu-actions button svg:last-child{margin-left:auto;color:#9bae9f}
 .edit-menu-browser{border-top:1px solid var(--line)}
+.edit-menu-selection-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 13px;color:var(--muted);font-size:11px}
+.edit-menu-selection-bar button{border:0;background:transparent;color:var(--brand-dark);font:inherit;font-weight:650;cursor:pointer}
+.edit-menu-selection-bar button:hover{text-decoration:underline;text-underline-offset:2px}
 .entry-actions{width:min(920px,calc(100% - 44px));margin:17px auto 0;gap:8px;animation:entry-reveal .18s ease both}
 .entry-actions button{height:36px;gap:7px;padding:0 14px;border:1px solid var(--line);border-radius:999px;background:#fff;color:#566b5e;font-size:13px;font-weight:480;box-shadow:none;transition:background .18s,border-color .18s,color .18s}
 .entry-actions button:hover{background:#f2f7f3;border-color:#c8d8ce;color:var(--brand-dark);transform:none}
@@ -810,6 +817,11 @@
 .document-detail-modal .modal-body h3,.edit-preview-modal .edit-preview-section h3{margin:21px 0 10px;color:var(--ink);font-size:13px;font-weight:650}
 .document-detail-modal .modal-body blockquote{max-height:34dvh;overflow:auto;margin:0;padding:15px 17px;border-left:3px solid #72ad90;border-radius:0 9px 9px 0;background:#f6faf7;color:#3e5748;font-size:13px;line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere}
 .document-detail-modal .original-unavailable{font-size:12px}
+.model-use-approval{margin-top:16px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:#f8faf8;color:var(--text)}
+.model-use-approval strong{font-size:13px}.model-use-approval p{margin:7px 0 10px;color:var(--muted);font-size:12px;line-height:1.6}
+.model-use-approval label{display:flex;align-items:flex-start;gap:8px;margin:10px 0;font-size:12px;line-height:1.5;cursor:pointer}
+.model-use-approval input{margin-top:2px;accent-color:var(--brand)}
+.model-use-approval .button{margin-top:3px}
 .document-detail-modal .version-upload{border-top-color:var(--line)}
 .document-detail-modal .version-upload input{font-size:12px}
 .document-detail-modal .modal-actions,.edit-preview-modal .modal-actions{gap:9px;flex-wrap:wrap}
@@ -874,3 +886,88 @@
   .upload-modal .two-fields{grid-template-columns:1fr;gap:0}
   .upload-modal .modal-actions .button,.conversation-delete-modal .modal-actions .button,.clarification-modal .modal-actions .button{flex:1}
 }
+
+.assistant-view .chat-page .composer-actions .composer-tool-button{display:inline-flex;align-items:center;justify-content:center;gap:7px;flex:none;box-sizing:border-box;width:auto;min-width:0;height:34px;padding:0 9px;border:0;border-radius:8px;background:transparent;color:#51665a;font-family:inherit;font-size:12px;font-weight:530;line-height:1;white-space:nowrap;cursor:pointer;transition:background .18s,color .18s}
+.assistant-view .chat-page .composer-actions .composer-tool-button>span{display:inline;color:inherit;font-size:inherit;font-weight:inherit;white-space:nowrap}
+.assistant-view .chat-page .composer-actions .composer-tool-button>svg{flex:none;stroke-width:1.8}
+.assistant-view .chat-page .composer-actions .composer-tool-button:hover:not(:disabled),.assistant-view .chat-page .composer-actions .scope-menu[open]>.composer-tool-button{background:#eef5f0;color:var(--brand-dark)}
+.assistant-view .chat-page .composer-actions button.composer-tool-button:active:not(:disabled){background:#e3f0e8}
+.assistant-view .chat-page .composer-actions .composer-tool-button:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.assistant-view .chat-page .composer-actions .composer-tool-button:disabled{opacity:.5;cursor:not-allowed}
+.ppt-brief-overlay{background:rgba(26,39,33,.48);backdrop-filter:none}
+.ppt-brief-modal{display:flex;flex-direction:column;width:min(660px,calc(100vw - 24px));max-height:90dvh;overflow:hidden;border:1px solid #dfe6e2;border-radius:19px;box-shadow:0 18px 50px #132c2024}
+.ppt-brief-modal .ppt-brief-header{height:auto;min-height:86px;flex:none;justify-content:flex-start;gap:13px;padding:18px 24px;border-bottom:1px solid var(--line)}
+.ppt-brief-icon{display:grid;place-items:center;flex:none;width:44px;height:44px;border-radius:12px;background:var(--brand-soft);color:var(--brand)}
+.ppt-brief-heading{min-width:0}
+.ppt-brief-modal .ppt-brief-heading h2{margin:0;color:var(--ink);font-size:21px;font-weight:650;line-height:1.3}
+.ppt-brief-heading p{margin:4px 0 0;color:var(--muted);font-size:13px;line-height:1.4}
+.ppt-brief-header .icon-btn{margin-left:auto;flex:none;width:34px;height:34px;border-radius:9px}
+.ppt-brief-form{display:flex;flex:1;min-height:0;flex-direction:column}
+.ppt-brief-body{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:21px 24px 23px}
+.ppt-brief-section{margin:0 0 19px}
+.ppt-section-heading{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:10px}
+.ppt-section-heading h3{margin:0;color:var(--ink);font-size:13px;font-weight:630}
+.ppt-section-heading span,.ppt-section-heading small{color:var(--muted);font-size:11px;font-weight:450;text-align:right}
+.ppt-source-box{display:flex;align-items:center;gap:10px;min-height:62px;padding:9px 11px;border:1px solid var(--line);border-radius:11px;background:#fbfdfb}
+.ppt-source-box.empty{border-style:dashed;border-color:#c8ded0;background:#f8fbf9}
+.ppt-source-empty{display:flex;align-items:center;gap:10px;min-width:0;flex:1;color:var(--brand)}
+.ppt-source-empty>span{display:flex;flex-direction:column;gap:2px;min-width:0}
+.ppt-source-empty strong{color:var(--ink);font-size:13px;font-weight:600}
+.ppt-source-empty small{color:var(--muted);font-size:11px}
+.ppt-source-add{display:inline-flex;align-items:center;gap:3px;flex:none;min-height:34px;padding:0 8px;border:0;border-radius:8px;background:transparent;color:var(--brand-dark);font-size:12px;font-weight:620}
+.ppt-source-add:hover:not(:disabled){background:var(--brand-soft)}
+.ppt-selected-files{display:flex;flex:1;flex-wrap:wrap;gap:6px;min-width:0;max-height:92px;overflow-y:auto}
+.ppt-selected-file{display:flex;align-items:center;gap:5px;max-width:100%;min-width:0;padding:5px 6px 5px 8px;border:1px solid #dce9e0;border-radius:8px;background:#fff;color:var(--brand-dark)}
+.ppt-selected-file>span{display:flex;align-items:baseline;gap:6px;min-width:0;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);font-size:11px}
+.ppt-selected-file small{color:var(--aux);font-size:10px}
+.ppt-selected-file button{display:grid;place-items:center;flex:none;width:23px;height:23px;padding:0;border:0;border-radius:5px;background:transparent;color:var(--muted)}
+.ppt-selected-file button:hover{background:var(--brand-soft);color:var(--brand-dark)}
+.ppt-source-note{margin:7px 2px 0;color:#a47137;font-size:11px}
+.ppt-source-picker{margin-top:8px;overflow:hidden;border:1px solid var(--line);border-radius:10px;background:#fff;box-shadow:0 5px 16px #173d2b0d}
+.ppt-source-search{display:flex;align-items:center;gap:8px;height:40px;padding:0 12px;border-bottom:1px solid var(--line);color:var(--muted)}
+.ppt-source-search input{width:100%;min-width:0;border:0;outline:none;background:transparent;color:var(--ink);font-size:12px}
+.ppt-source-results{max-height:170px;overflow-y:auto;padding:4px}
+.ppt-source-results button{display:flex;align-items:center;gap:8px;width:100%;min-height:39px;padding:4px 9px;border:0;border-radius:7px;background:transparent;color:var(--brand-dark);text-align:left}
+.ppt-source-results button:hover:not(:disabled),.ppt-source-results button[aria-pressed=true]{background:#eef6f0}
+.ppt-source-results button>span{display:flex;flex:1;flex-direction:column;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);font-size:12px}
+.ppt-source-results button small{color:var(--aux);font-size:10px}
+.ppt-source-results p{margin:12px;color:var(--muted);font-size:12px}
+.ppt-brief-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+.ppt-brief-modal .field-label{display:flex;flex-direction:column;gap:7px;margin:0 0 19px;color:var(--ink);font-size:13px;font-weight:570}
+.ppt-brief-modal .field-label input,.ppt-brief-modal .field-label textarea{width:100%;min-width:0;padding:10px 12px;border:1px solid #dfe6e2;border-radius:9px;background:#fff;color:var(--ink);font-size:14px;font-weight:450;line-height:1.5}
+.ppt-brief-modal .field-label input{height:43px}
+.ppt-brief-modal .field-label textarea{resize:none;min-height:90px;max-height:120px;overflow-y:auto}
+.ppt-brief-modal .field-label :is(input,textarea):focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 2px #e8f4ee}
+.ppt-page-options{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px}
+.ppt-page-options button{height:38px;border:1px solid var(--line);border-radius:9px;background:#fff;color:#596d61;font-size:12px;transition:background .18s,border-color .18s,color .18s}
+.ppt-page-options button:hover:not(:disabled){background:#f6faf7;border-color:#b9d8c5}
+.ppt-page-options button.selected{border-color:var(--brand);background:var(--brand-soft);color:var(--brand-dark);font-weight:620}
+.ppt-theme-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.ppt-theme-card{position:relative;display:flex;flex-direction:column;gap:10px;min-width:0;padding:8px;border:1px solid var(--line);border-radius:11px;background:#fff;text-align:left;transition:background .18s,border-color .18s}
+.ppt-theme-card:hover:not(:disabled){border-color:#a7cdb4;background:#fbfdfb}
+.ppt-theme-card.selected{border-color:var(--brand);background:#f3faf6}
+.ppt-theme-preview{--mini-accent:#d75b48;--mini-ink:#1a413a;--mini-muted:#57776a;position:relative;display:block;width:100%;height:116px;overflow:hidden;border-radius:6px;background:#e8f2eb;color:var(--mini-ink)}
+.ppt-theme-preview.strategy{--mini-accent:#efb869;--mini-ink:#f6f9f5;--mini-muted:#bcd3ca;background:#253e49}
+.ppt-mini-brand{position:absolute;z-index:2;top:7%;left:7%;max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mini-ink);font-size:8px;font-weight:700}
+.ppt-mini-number{position:absolute;top:18%;left:7%;color:var(--mini-muted);opacity:.65;font-size:23px;font-weight:800;line-height:1}
+.ppt-mini-copy{position:absolute;z-index:2;top:49%;left:7%;display:flex;flex-direction:column;gap:3px;width:42%;min-width:0}
+.ppt-mini-copy i{width:26px;height:3px;margin-bottom:2px;border-radius:2px;background:var(--mini-accent)}
+.ppt-mini-copy b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mini-ink);font-size:12px;font-style:normal;font-weight:780;line-height:1.2}
+.ppt-mini-copy em{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mini-muted);font-size:7px;font-style:normal}
+.ppt-mini-photo{position:absolute;top:4%;right:0;width:46%;height:77%;background:url('/slide-assets/workspace.jpg') center/cover no-repeat;box-shadow:-6px 6px 0 var(--mini-accent)}
+.ppt-mini-footer{position:absolute;right:6%;bottom:8%;left:7%;padding-top:4px;border-top:1px solid color-mix(in srgb,var(--mini-muted) 45%,transparent);color:var(--mini-muted);font-size:7px;text-align:right}
+.ppt-theme-copy{display:flex;flex-direction:column;gap:3px;padding:0 1px 1px}
+.ppt-theme-copy strong{color:var(--ink);font-size:13px;font-weight:620}
+.ppt-theme-copy small{color:var(--muted);font-size:11px}
+.ppt-theme-check{position:absolute;right:14px;bottom:20px;color:#becdc3}
+.ppt-theme-card.selected .ppt-theme-check{color:var(--brand)}
+.ppt-brief-footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:9px;flex:none;min-height:70px;padding:13px 24px;border-top:1px solid var(--line);background:#fff}
+.ppt-save-note{display:inline-flex;align-items:center;gap:6px;color:var(--aux);font-size:11px}
+.ppt-submit-error{order:3;width:100%;margin:0;color:#b3473b;font-size:11px}
+.ppt-footer-actions{display:flex;gap:8px;margin-left:auto}
+.ppt-footer-actions .button{height:40px;border-radius:9px;font-size:12px;font-weight:600}
+.ppt-footer-actions .button-primary{background:var(--brand);border-color:var(--brand)}
+.ppt-footer-actions .button-primary:hover:not(:disabled){background:var(--brand-dark)}
+@media(max-width:600px){.ppt-brief-overlay{padding:8px}.ppt-brief-modal{width:100%;max-height:calc(100dvh - 16px);border-radius:15px}.ppt-brief-modal .ppt-brief-header{padding:14px 17px;min-height:73px}.ppt-brief-modal .ppt-brief-heading h2{font-size:18px}.ppt-brief-heading p{font-size:11px}.ppt-brief-icon{width:38px;height:38px}.ppt-brief-body{padding:17px}.ppt-brief-footer{padding:12px 17px}.ppt-brief-grid{grid-template-columns:1fr;gap:0}.ppt-theme-preview{height:85px}.ppt-theme-copy small{font-size:10px}.assistant-view .chat-page .composer-actions .composer-tool-button{gap:5px;padding:0 6px;font-size:11px}}
+@media(max-width:420px){.ppt-section-heading small{max-width:145px}.ppt-page-options{gap:4px}.ppt-page-options button{font-size:11px}.ppt-theme-options{gap:7px}.ppt-theme-card{padding:6px}.ppt-save-note{width:100%}.ppt-footer-actions{width:100%}.ppt-footer-actions .button{flex:1}}
+@media(prefers-reduced-motion:reduce){.ppt-page-options button,.ppt-theme-card{transition:none}}

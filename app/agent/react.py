@@ -10,7 +10,7 @@ from typing import Annotated, Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from app.agent.tool_contracts import (CalculateArguments, SearchArguments,
-                                      search_authorized)
+                                      safe_tool_label, search_authorized)
 from app.api.content import relevant_sentences, search_terms, split_segments
 from app.api.documents import DocumentRepository
 from app.api.prompt_boundary import TRUST_RULE, safe_evidence_text
@@ -259,7 +259,7 @@ def _search_observation(query: str, observation_id: str, subject: Subject,
             segment_index, safe_text = segments[0]
             location = (f"{record.location} · 片段 {segment_index}" if record.location != "正文"
                         else f"正文 · 片段 {segment_index}")
-            evidence.append({"document_id": document_id, "title": record.title,
+            evidence.append({"document_id": document_id, "title": safe_tool_label(record.title),
                              "version": record.version, "location": location,
                              "text": safe_text[:450]})
     return {"id": observation_id, "tool": "search", "query": query,
@@ -293,7 +293,7 @@ def _scoped_candidate_observations(query: str, subject: Subject,
             for _, index, segment in ranked[:per_source_limit]:
                 location = (f"{base} · 片段 {index}" if base != "正文"
                             else f"正文 · 片段 {index}")
-                evidence.append({"document_id": document_id, "title": record.title,
+                evidence.append({"document_id": document_id, "title": safe_tool_label(record.title),
                                  "version": record.version, "location": location,
                                  "text": segment[:450]})
         if not evidence:
@@ -407,6 +407,11 @@ def run_react(question: str, subject: Subject, documents: DocumentRepository,
         if model_observations is not observations and any(
                 item.get("compacted") for item in model_observations):
             trace.append({"step": step, "kind": "control", "reason": "CONTEXT_COMPACTED"})
+        if not all(documents.model_use_allowed(subject, entry["document_id"], entry["version"])
+                   for observation in model_observations
+                   for entry in observation.get("evidence", [])):
+            return _result("failed", trace, model_calls, tool_calls,
+                           error_code="SOURCE_UNAVAILABLE")
         decision_started = time.monotonic()
         model_calls += 1
         try:

@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.agent.react import OpenAIReactModel, ReactLimits, ReactModel, ReactToolScope, run_react
 from app.agent.tool_contracts import (CalculateArguments, SearchArguments,
-                                      search_authorized)
+                                      safe_tool_label, search_authorized)
 from app.api.artifacts import (ArtifactRepository, CompositionConflict,
                                SourceVersionChanged)
 from app.api.collaboration import CollaborationInvalid, CollaborationModel
@@ -24,6 +24,7 @@ from app.api.collaboration_runs import CollaborationRunRepository
 from app.api.compound_tasks import _request_lock, compose_and_collaborate
 from app.api.content import search_terms
 from app.api.documents import DocumentRepository
+from app.api.prompt_boundary import safe_evidence_text
 from app.security.policy import ResourceAction, Subject
 from app.tools.calculator import calculator
 
@@ -97,11 +98,11 @@ def _result(tool: str | None, status: str, *, data: dict | None = None,
 
 
 def _input_fingerprint(question: str, scope: ToolScope,
-                       selection: dict | None) -> str:
+                       selection: dict | None, context: dict | None = None) -> str:
     return hashlib.sha256(json.dumps(
         {"question": question.strip(), "documents": scope.document_ids,
          "source_document_id": scope.source_document_id, "artifact_id": scope.artifact_id,
-         "selection": selection},
+         "selection": selection, "context": context},
         ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
 
@@ -115,16 +116,17 @@ def _search_selected_artifact(item: dict, query: str) -> list[dict]:
         note = (section.get("manual_note") or "").strip()
         if note:
             body = f"{body}\n{note}".strip()
+        body = safe_evidence_text(body).strip()
+        heading = safe_tool_label(section["heading"])
         if not body:
             continue
-        heading = section["heading"]
         score = len(terms & search_terms(f"{heading} {body}"))
         candidates.append((score, index, heading, body))
     candidates.sort(key=lambda row: (-row[0], row[1]))
     if terms and candidates and candidates[0][0] == 0:
         return []
     return [{"resource_type": "artifact", "artifact_id": item["id"],
-             "title": item["title"], "version": item["draft_token"],
+             "title": safe_tool_label(item["title"]), "version": item["draft_token"],
              "location": heading, "excerpt": body[:450]}
             for _, _, heading, body in candidates[:5]]
 
@@ -207,7 +209,8 @@ def run_tool_task(question: str, scope: ToolScope, subject: Subject,
                   runs: CollaborationRunRepository, model: CollaborationModel,
                   request_id: str, *, photo_provider=None,
                   selection: dict | None = None,
-                  fingerprint_selection: bool = True) -> dict:
+                  fingerprint_selection: bool = True,
+                  fingerprint_context: dict | None = None) -> dict:
     """Choose one tool, validate all arguments and execute within server scope."""
     key = (id(artifacts), subject.org_id, subject.user_id, "tool:" + request_id)
     with _request_lock(key):
@@ -215,7 +218,8 @@ def run_tool_task(question: str, scope: ToolScope, subject: Subject,
             return _run_tool_task_locked(
                 question, scope, subject, documents, artifacts, runs, model,
                 request_id, photo_provider=photo_provider, selection=selection,
-                fingerprint_selection=fingerprint_selection)
+                fingerprint_selection=fingerprint_selection,
+                fingerprint_context=fingerprint_context)
         if not 2 <= len(question.strip()) <= 1000 or not 8 <= len(request_id) <= 80:
             return _result(None, "failed", error_code="INVALID_TASK")
         for document_id in (*scope.document_ids,
@@ -224,7 +228,8 @@ def run_tool_task(question: str, scope: ToolScope, subject: Subject,
                 return _result(None, "failed", error_code="SOURCE_NOT_ALLOWED")
         if scope.artifact_id and artifacts.get(subject, scope.artifact_id, documents) is None:
             return _result(None, "failed", error_code="TARGET_NOT_ALLOWED")
-        fingerprint = _input_fingerprint(question, scope, selection if fingerprint_selection else None)
+        fingerprint = _input_fingerprint(question, scope, selection if fingerprint_selection else None,
+                                         fingerprint_context)
         state, lease_token = artifacts.claim_tool_request(subject, request_id, fingerprint)
         if state == "conflict":
             return _result(None, "failed", error_code="REQUEST_ID_CONFLICT")
@@ -234,7 +239,8 @@ def run_tool_task(question: str, scope: ToolScope, subject: Subject,
             return _run_tool_task_locked(
                 question, scope, subject, documents, artifacts, runs, model,
                 request_id, photo_provider=photo_provider, selection=selection,
-                replay_only=True, fingerprint_selection=fingerprint_selection)
+                replay_only=True, fingerprint_selection=fingerprint_selection,
+                fingerprint_context=fingerprint_context)
         stop = Event()
 
         def renew() -> None:
@@ -251,7 +257,8 @@ def run_tool_task(question: str, scope: ToolScope, subject: Subject,
             result = _run_tool_task_locked(
                 question, scope, subject, documents, artifacts, runs, model,
                 request_id, photo_provider=photo_provider, selection=selection,
-                fingerprint_selection=fingerprint_selection)
+                fingerprint_selection=fingerprint_selection,
+                fingerprint_context=fingerprint_context)
             durable = (result["tool"] == "create_artifact_draft"
                        and bool(result["data"].get("artifact_id"))) or (
                            result["tool"] == "propose_file_edit"
@@ -275,7 +282,8 @@ def _run_tool_task_locked(question: str, scope: ToolScope, subject: Subject,
                           request_id: str, *, photo_provider=None,
                           selection: dict | None = None,
                           replay_only: bool = False,
-                          fingerprint_selection: bool = True) -> dict:
+                          fingerprint_selection: bool = True,
+                          fingerprint_context: dict | None = None) -> dict:
     if not 2 <= len(question.strip()) <= 1000 or not 8 <= len(request_id) <= 80:
         return _result(None, "failed", error_code="INVALID_TASK")
     for document_id in (*scope.document_ids,
@@ -284,7 +292,8 @@ def _run_tool_task_locked(question: str, scope: ToolScope, subject: Subject,
             return _result(None, "failed", error_code="SOURCE_NOT_ALLOWED")
     if scope.artifact_id and artifacts.get(subject, scope.artifact_id, documents) is None:
         return _result(None, "failed", error_code="TARGET_NOT_ALLOWED")
-    fingerprint = _input_fingerprint(question, scope, selection if fingerprint_selection else None)
+    fingerprint = _input_fingerprint(question, scope, selection if fingerprint_selection else None,
+                                     fingerprint_context)
     try:
         previous = artifacts.composed_for(
             subject, documents, question=question, request_id="tool:" + request_id,
@@ -294,10 +303,20 @@ def _run_tool_task_locked(question: str, scope: ToolScope, subject: Subject,
     except SourceVersionChanged:
         return _result(None, "failed", error_code="SOURCE_VERSION_CHANGED")
     if previous is not None:
+        visuals = None
+        if previous["kind"] == "pptx" and previous["collaboration_trace"]:
+            if not previous["slide_visuals"]:
+                try:
+                    previous = artifacts.generate_slide_visuals(
+                        subject, previous["id"], documents, previous["draft_token"], photo_provider)
+                except Exception:
+                    visuals = "unavailable"
+            if visuals is None:
+                visuals = "ready" if previous["slide_visuals"] else "unavailable"
         return _result("create_artifact_draft",
                        "completed" if previous["collaboration_trace"] else "partial",
                        data={"artifact_id": previous["id"], "kind": previous["kind"],
-                             "replayed": True}, requires_confirmation=True)
+                             "replayed": True, "visuals": visuals}, requires_confirmation=True)
     try:
         prior_edit = artifacts.tool_edit_proposal(
             subject, request_id, fingerprint, documents)

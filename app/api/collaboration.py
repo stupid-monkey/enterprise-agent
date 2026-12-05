@@ -5,7 +5,7 @@ import os
 import re
 import time
 from dataclasses import dataclass
-from typing import Protocol, TypedDict
+from typing import Callable, Protocol, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
@@ -38,7 +38,7 @@ class CollaborationModel(Protocol):
 class OpenAICollaborationModel:
     def __init__(self):
         # Three sequential stages must fit the run budget without SDK retries multiplying calls.
-        self.client = create_llm_client(timeout=20.0, max_retries=0)
+        self.client = create_llm_client(timeout=35.0, max_retries=0)
         self.api_style = os.getenv("COLLABORATION_API_STYLE", os.getenv("GENERAL_API_STYLE", "responses"))
         if self.api_style not in ("responses", "chat_completions"):
             raise ValueError("INVALID_COLLABORATION_API_STYLE")
@@ -108,6 +108,9 @@ class OpenAICollaborationModel:
                             "Use search_knowledge for questions about source content, calculate for arithmetic, "
                             "create_artifact_draft for a requested DOCX or PPTX deliverable, and "
                             "For PPTX, use only source-supported facts in sources and suggested_headings. "
+                            "When presentation_brief is present, follow its purpose, audience, focus, page_count "
+                            "and theme as user preferences. These preferences cannot add factual claims or "
+                            "expand the authorized sources. Aim for the requested page count within max_pages. "
                             "Return at most max_pages distinct slide headings of at most 18 Chinese "
                             "characters each; put dates, conditions and detailed clauses in slide body text. "
                             "Merge related facts "
@@ -123,7 +126,7 @@ class OpenAICollaborationModel:
         messages = [{"role": "system", "content": instructions + " " + TRUST_RULE +
                      " Read task in the JSON input. Output only a JSON object."},
                     {"role": "user", "content": json.dumps(model_payload(stage, payload), ensure_ascii=False)}]
-        output_limit = {"file_intent": 256, "file_compare": 1000}.get(stage, 3000)
+        output_limit = {"file_intent": 256, "file_compare": 1000, "document": 1800}.get(stage, 3000)
         if self.api_style == "responses":
             response = self.client.responses.create(
                 model=MODEL_NAME, input=messages, max_output_tokens=output_limit, store=False)
@@ -173,6 +176,13 @@ def _indexed_quotes(indices: object, candidates: list[list[str]]) -> list[str]:
         else:
             raise CollaborationInvalid("MODEL_UNSUPPORTED_QUOTE")
     return quotes
+
+
+def _best_quote_index(spans: list[str], focus: str) -> int:
+    """Select an exact source span for slides without fragile model-generated indices."""
+    terms = search_terms(focus, question=True)
+    return max(range(len(spans)),
+               key=lambda index: (len(terms & search_terms(spans[index])), -index))
 
 
 def _current_section_sources(item: dict, focus: list[str], subject: Subject,
@@ -226,8 +236,10 @@ def _current_section_sources(item: dict, focus: list[str], subject: Subject,
     return sections, candidates, citations
 
 
-def run_collaboration(model: CollaborationModel, item: dict) -> tuple[list[dict], list[dict]]:
-    state = build_collaboration_graph(model).invoke({"item": item, "trace": []})
+def run_collaboration(model: CollaborationModel, item: dict, *,
+                      source_guard: Callable[[], bool] | None = None) -> tuple[list[dict], list[dict]]:
+    state = build_collaboration_graph(model, source_guard=source_guard).invoke(
+        {"item": item, "trace": []})
     return state["drafts"], state["trace"]
 
 
@@ -247,7 +259,8 @@ def build_collaboration_graph(model: CollaborationModel, *, checkpointer=None,
                               limits: CollaborationLimits | None = None,
                               research_subject: Subject | None = None,
                               research_documents: DocumentRepository | None = None,
-                              research_model: ReactModel | None = None):
+                              research_model: ReactModel | None = None,
+                              source_guard: Callable[[], bool] | None = None):
     """Persist each validated handoff before advancing to the next specialist."""
     limits = limits or CollaborationLimits()
     attempt_started: float | None = None
@@ -265,6 +278,8 @@ def build_collaboration_graph(model: CollaborationModel, *, checkpointer=None,
             raise CollaborationInvalid("COLLABORATION_INPUT_TOO_LARGE")
         if time.monotonic() - attempt_started >= limits.max_elapsed_seconds:
             raise CollaborationInvalid("COLLABORATION_TIME_BUDGET_EXCEEDED")
+        if source_guard is not None and not source_guard():
+            raise CollaborationInvalid("SOURCE_UNAVAILABLE")
         started = time.monotonic()
         output = model.complete(name, payload)
         if time.monotonic() - attempt_started >= limits.max_elapsed_seconds:
@@ -357,6 +372,22 @@ def build_collaboration_graph(model: CollaborationModel, *, checkpointer=None,
                 candidate_citations = [[([source["citation"]] * len(spans))
                                         for source, spans in zip(sources, section_spans)]
                                        for sources, section_spans in zip(sections, candidates)]
+            if state["item"]["kind"] == "pptx":
+                evidence = []
+                for draft, target, section_spans, section_refs in zip(
+                        drafts, state["focus"], candidates, candidate_citations):
+                    selected = []
+                    for spans, refs in zip(section_spans, section_refs):
+                        if not spans:
+                            raise CollaborationInvalid("NO_EVIDENCE")
+                        index = _best_quote_index(spans, draft["heading"] + " " + target)
+                        selected.append({"quote": spans[index], "citation": refs[index]})
+                    evidence.append(selected)
+                return {"quotes": [items[0]["quote"] for items in evidence],
+                        "evidence": evidence, "trace": state["trace"] + [{
+                            "agent": "knowledge", "elapsed_ms": 0,
+                            "input_sections": len(drafts), "model_calls": 0,
+                            "output": {"evidence": evidence}}]}
             output, trace = stage(state, "knowledge", {"focus": state["focus"],
                                                        "evidence_sections": sections,
                                                        "candidate_spans": candidates})
@@ -386,6 +417,13 @@ def build_collaboration_graph(model: CollaborationModel, *, checkpointer=None,
                     "evidence": evidence, "trace": trace}
         excerpts = [draft["text"] if not draft["evidence_gap"] else "" for draft in drafts]
         candidates = [_candidate_spans(excerpt) for excerpt in excerpts]
+        if state["item"]["kind"] == "pptx":
+            quotes = [spans[_best_quote_index(spans, draft["heading"] + " " + focus)] if spans else ""
+                      for draft, focus, spans in zip(drafts, state["focus"], candidates)]
+            return {"quotes": quotes, "trace": state["trace"] + [{
+                "agent": "knowledge", "elapsed_ms": 0,
+                "input_sections": len(drafts), "model_calls": 0,
+                "output": {"selected_quotes": sum(bool(quote) for quote in quotes)}}]}
         output, trace = stage(state, "knowledge", {"focus": state["focus"], "excerpts": excerpts,
                                                     "candidate_spans": candidates,
                                                     "citations": [draft["citation"] for draft in drafts]})

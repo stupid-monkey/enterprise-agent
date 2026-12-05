@@ -84,7 +84,7 @@ class ModelAdapterTests(unittest.TestCase):
                 self.assertEqual(model.last_usage,
                                  {"input_tokens": 11, "output_tokens": 7} if style == "responses"
                                  else {"input_tokens": 13, "output_tokens": 8})
-                client_factory.assert_called_once_with(timeout=20.0, max_retries=0)
+                client_factory.assert_called_once_with(timeout=35.0, max_retries=0)
                 self.assertEqual(len((responses if style == "responses" else chat).calls), 1)
 
     def test_small_routing_stage_has_bounded_output_budget(self):
@@ -164,7 +164,8 @@ class ArtifactCollaborationTests(unittest.TestCase):
                 response = self._run(item, f"request-{kind}")
                 self.assertEqual(response.status_code, 200)
                 result = response.json()
-                self.assertEqual(self.model.calls, ["supervisor", "knowledge", "document"])
+                self.assertEqual(self.model.calls, ["supervisor", "document"] if kind == "pptx"
+                                 else ["supervisor", "knowledge", "document"])
                 self.assertEqual([step["agent"] for step in result["collaboration_trace"]],
                                  ["supervisor", "knowledge", "document", "validator"])
                 draft = result["section_drafts"][0]
@@ -172,7 +173,7 @@ class ArtifactCollaborationTests(unittest.TestCase):
                 self.assertTrue(draft["ai_text"])
                 self.assertNotEqual(item["draft_token"], result["draft_token"])
                 self.assertEqual(self._run(item, f"request-{kind}").json()["draft_token"], result["draft_token"])
-                self.assertEqual(len(self.model.calls), 3)
+                self.assertEqual(len(self.model.calls), 2 if kind == "pptx" else 3)
                 self.assertEqual(self._run(item, f"another-{kind}").json()["code"], "DRAFT_CHANGED")
                 confirmed = self.client.post(f"/api/v1/artifacts/{item['id']}/confirm",
                                              headers=self.employee, json={"outline": item["outline"],
@@ -568,11 +569,13 @@ class ArtifactCollaborationTests(unittest.TestCase):
         self.client.app.state.collaboration_model = self.model
         for kind in ("docx", "pptx"):
             with self.subTest(kind=kind):
+                self.model.calls.clear()
                 item = self._create_multi(kind)
                 self.assertEqual(len(item["section_drafts"][0]["supporting_sources"]), 2)
                 result = self._run(item, f"multi-{kind}")
                 self.assertEqual(result.status_code, 200)
                 saved = result.json()
+                self.assertEqual("knowledge" in self.model.calls, kind == "docx")
                 evidence = saved["section_drafts"][0]["ai_evidence"]
                 self.assertEqual({entry["citation"]["document_id"] for entry in evidence}, {"1", "2"})
                 self.assertEqual(saved["collaboration_trace"][1]["output"]["evidence"][0], evidence)

@@ -228,6 +228,14 @@ class ArtifactRepository:
         sources = [documents.text_for(subject, document_id, ResourceAction.USE_FOR_GENERATION) for document_id in ids]
         return None if any(source is None for source in sources) else sources
 
+    @staticmethod
+    def _model_sources_current(subject: Subject, documents: DocumentRepository,
+                               item: dict) -> bool:
+        versions = item.get("source_versions")
+        return bool(versions) and all(
+            documents.model_use_allowed(subject, document_id, version)
+            for document_id, version in versions.items())
+
     @classmethod
     def suggest_slide_outline(cls, subject: Subject, documents: DocumentRepository,
                               source_ids: list[str], count: int) -> list[str] | None:
@@ -652,6 +660,8 @@ class ArtifactRepository:
                                 for index, section in enumerate(sections)]}
         if len(json.dumps(payload, ensure_ascii=False)) > 32000:
             raise InvalidEdit()
+        if not self._model_sources_current(subject, documents, item):
+            raise SourceVersionChanged()
         output = model.complete("artifact_edit", payload)
         if not isinstance(output, dict):
             raise InvalidEdit()
@@ -829,7 +839,9 @@ class ArtifactRepository:
             raise DraftChanged()
         if presentation_style in ("concise", "bullets"):
             item = item | {"presentation_style": presentation_style}
-        result = run_reflection(item, model, limits=limits)
+        result = run_reflection(
+            item, model, limits=limits,
+            source_guard=lambda: self._model_sources_current(subject, documents, item))
         with self._lock, self._db:
             current = self.get(subject, artifact_id, documents)
             if current is None:
@@ -861,7 +873,9 @@ class ArtifactRepository:
             return item
         if item["status"] != "pending" or item["draft_token"] != draft_token:
             raise DraftChanged()
-        drafts, trace = run_collaboration(model, item)
+        drafts, trace = run_collaboration(
+            model, item,
+            source_guard=lambda: self._model_sources_current(subject, documents, item))
         return self.commit_collaboration(subject, artifact_id, documents, drafts, trace,
                                          draft_token, request_id)
 

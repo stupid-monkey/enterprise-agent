@@ -13,7 +13,7 @@ from app.api.content import search_terms, split_segments
 from app.api.search_cache import RedisSearchCache
 from app.security.policy import (
     Classification, DocumentPolicy, DocumentState, ResourceAction,
-    Subject, Visibility, authorize,
+    Subject, UserRole, Visibility, authorize,
 )
 
 
@@ -56,7 +56,8 @@ _DEMO_ROWS = (
 class DocumentRepository:
     def __init__(self, path: str | Path, *, seed_demo: bool = False,
                  search_cache: RedisSearchCache | None = None,
-                 record_index_events: bool = False):
+                 record_index_events: bool = False,
+                 require_sensitive_model_approval: bool = False):
         if path != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(str(path), check_same_thread=False)
@@ -64,6 +65,7 @@ class DocumentRepository:
         self._lock = threading.RLock()
         self.search_cache = search_cache
         self.record_index_events = record_index_events
+        self.require_sensitive_model_approval = require_sensitive_model_approval
         with self._lock, self._db:
             self._db.execute("""CREATE TABLE IF NOT EXISTS documents (
                 document_id TEXT PRIMARY KEY, org_id TEXT NOT NULL, title TEXT NOT NULL,
@@ -74,6 +76,10 @@ class DocumentRepository:
                 allowed_user_ids TEXT NOT NULL, denied_user_ids TEXT NOT NULL
             )""")
             self._db.execute("CREATE INDEX IF NOT EXISTS documents_org ON documents(org_id)")
+            self._db.execute("""CREATE TABLE IF NOT EXISTS document_model_approvals (
+                document_id TEXT PRIMARY KEY, version TEXT NOT NULL,
+                approved_by TEXT NOT NULL, approved_at TEXT NOT NULL
+            )""")
             self._db.execute("""CREATE TABLE IF NOT EXISTS document_files (
                 document_id TEXT PRIMARY KEY, filename TEXT NOT NULL,
                 content BLOB NOT NULL, extracted_text TEXT NOT NULL
@@ -224,6 +230,8 @@ class DocumentRepository:
                 return None
             record = self._record(row)
             if not authorize(subject, record.policy, ResourceAction.USE_FOR_GENERATION).allowed:
+                return None
+            if not self._model_use_approved_locked(record):
                 return None
             if record.version != expected_version:
                 raise OriginalVersionChanged
@@ -534,12 +542,95 @@ class DocumentRepository:
                 "SELECT d.*, f.extracted_text FROM documents d LEFT JOIN document_files f USING(document_id) "
                 "WHERE d.org_id = ? AND d.document_id = ?", (subject.org_id, document_id),
             ).fetchone()
-        if row is None:
-            return None
-        record = self._record(row)
-        if not authorize(subject, record.policy, action).allowed:
-            return None
-        return record, row["extracted_text"] or record.excerpt
+            if row is None:
+                return None
+            record = self._record(row)
+            if not authorize(subject, record.policy, action).allowed:
+                return None
+            if (action == ResourceAction.USE_FOR_GENERATION
+                    and not self._model_use_approved_locked(record)):
+                return None
+            return record, row["extracted_text"] or record.excerpt
+
+    def _model_use_approved_locked(self, record: DocumentRecord) -> bool:
+        if (not self.require_sensitive_model_approval
+                or record.policy.classification < Classification.CONFIDENTIAL):
+            return True
+        approval = self._db.execute(
+            "SELECT version FROM document_model_approvals WHERE document_id = ?",
+            (record.document_id,)).fetchone()
+        return approval is not None and approval["version"] == record.version
+
+    def model_use_allowed(self, subject: Subject, document_id: str,
+                          version: str) -> bool:
+        """Recheck owner ACL, exact version and human approval before model egress."""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT * FROM documents WHERE org_id = ? AND document_id = ?",
+                (subject.org_id, document_id)).fetchone()
+            if row is None:
+                return False
+            record = self._record(row)
+            return (record.version == version and
+                    authorize(subject, record.policy, ResourceAction.USE_FOR_GENERATION).allowed
+                    and self._model_use_approved_locked(record))
+
+    def model_use_status(self, subject: Subject, document_id: str) -> dict | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT * FROM documents WHERE org_id = ? AND document_id = ?",
+                (subject.org_id, document_id)).fetchone()
+            if row is None:
+                return None
+            record = self._record(row)
+            if not authorize(subject, record.policy, ResourceAction.READ).allowed:
+                return None
+            return {"document_id": document_id, "version": record.version,
+                    "approval_required": (self.require_sensitive_model_approval
+                                          and record.policy.classification >= Classification.CONFIDENTIAL),
+                    "approved": self._model_use_approved_locked(record)}
+
+    def approve_model_use(self, subject: Subject, document_id: str,
+                          expected_version: str) -> bool:
+        """Human owner/reviewer consent is scoped to a published source version."""
+        with self._lock, self._db:
+            row = self._db.execute(
+                "SELECT * FROM documents WHERE org_id = ? AND document_id = ?",
+                (subject.org_id, document_id)).fetchone()
+            if row is None or subject.role not in (UserRole.DEPARTMENT_MANAGER, UserRole.KNOWLEDGE_ADMIN):
+                return False
+            record = self._record(row)
+            if not authorize(subject, record.policy, ResourceAction.READ).allowed:
+                return False
+            if record.version != expected_version:
+                raise OriginalVersionChanged
+            if record.policy.classification < Classification.CONFIDENTIAL:
+                return False
+            self._db.execute("""INSERT INTO document_model_approvals
+                (document_id, version, approved_by, approved_at) VALUES (?, ?, ?, ?)
+                ON CONFLICT(document_id) DO UPDATE SET
+                version = excluded.version, approved_by = excluded.approved_by,
+                approved_at = excluded.approved_at""",
+                (document_id, record.version, subject.user_id,
+                 datetime.now(timezone.utc).isoformat()))
+            return True
+
+    def revoke_model_use(self, subject: Subject, document_id: str,
+                         expected_version: str) -> bool:
+        with self._lock, self._db:
+            row = self._db.execute(
+                "SELECT * FROM documents WHERE org_id = ? AND document_id = ?",
+                (subject.org_id, document_id)).fetchone()
+            if row is None or subject.role not in (UserRole.DEPARTMENT_MANAGER, UserRole.KNOWLEDGE_ADMIN):
+                return False
+            record = self._record(row)
+            if not authorize(subject, record.policy, ResourceAction.READ).allowed:
+                return False
+            if record.version != expected_version:
+                raise OriginalVersionChanged
+            self._db.execute("DELETE FROM document_model_approvals WHERE document_id = ?",
+                             (document_id,))
+            return True
 
     def set_denied(self, org_id: str, document_id: str, user_id: str, denied: bool) -> bool:
         with self._lock, self._db:

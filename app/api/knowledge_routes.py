@@ -152,7 +152,9 @@ def register_knowledge_routes(
         evidence = []
         for item in result.evidence:
             record = request.app.state.documents.get_visible(subject, item.document_id)
-            if record is not None and record.version == item.version_id:
+            if (record is not None and record.version == item.version_id
+                    and request.app.state.documents.model_use_allowed(
+                        subject, item.document_id, item.version_id)):
                 evidence.append(item)
         if not evidence:
             return AnswerResponse(status="no_evidence", paragraphs=["未找到足够的授权资料依据，无法回答。"], citations=[])
@@ -161,6 +163,10 @@ def register_knowledge_routes(
             if selector is None:
                 from app.llm.client import MODEL_NAME, create_llm_client
                 selector = OpenAIQuoteSelector(create_llm_client(), MODEL_NAME)
+            if not all(request.app.state.documents.model_use_allowed(
+                    subject, item.document_id, item.version_id) for item in evidence):
+                return AnswerResponse(status="no_evidence", paragraphs=[
+                    "未找到足够的授权资料依据，无法回答。"], citations=[])
             selected = validate_selection(selector.select(body.question, evidence), evidence)
         except ValueError as exc:
             code = "MODEL_NO_STRUCTURED_OUTPUT" if str(exc) == "MODEL_NO_STRUCTURED_OUTPUT" else "MODEL_UNSUPPORTED_QUOTE"
@@ -172,7 +178,9 @@ def register_knowledge_routes(
         citations = []
         for item, quote in selected:
             record = request.app.state.documents.get_visible(subject, item.document_id)
-            if record is None or record.version != item.version_id:
+            if (record is None or record.version != item.version_id
+                    or not request.app.state.documents.model_use_allowed(
+                        subject, item.document_id, item.version_id)):
                 continue
             paragraphs.append(quote)
             citations.append(Citation(document_id=record.document_id, title=record.title,

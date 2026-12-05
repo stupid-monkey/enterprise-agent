@@ -214,6 +214,43 @@ class SelectedFileChatTests(unittest.TestCase):
         self.assertEqual(next(event for event in again if event["type"] == "done")
                          ["answer"]["created_artifact_id"], first_id)
 
+    def test_structured_ppt_brief_controls_plan_and_rejects_changed_retry(self):
+        brief = {"purpose": "季度汇报", "audience": "部门负责人", "focus": "审批流程和到账时间",
+                 "page_count": 4, "theme": "strategy"}
+        target = {"source_document_id": "1", "task_request_id": "ppt-brief-stable-001",
+                  "presentation_brief": brief}
+        self.model.forced_headings = ["报销概览", "审批流程", "财务审核", "到账时间"]
+        _, events = self.stream("请制作演示稿", target)
+        done = next(event for event in events if event["type"] == "done")
+        draft = self.client.get(f"/api/v1/artifacts/{done['answer']['created_artifact_id']}",
+                                headers=self.employee).json()
+        self.assertEqual(draft["theme"], "strategy")
+        self.assertIn("受众：部门负责人", draft["goal"])
+        self.assertEqual(len(draft["outline"]), 2)
+        routed = next(payload for stage, payload in self.model.calls if stage == "tool_router")
+        self.assertEqual(routed["presentation_brief"], brief)
+        self.assertEqual(routed["max_pages"], 2)
+        self.assertIn("仅支持约 2 页", done["answer"]["paragraphs"][0])
+        _, replay = self.stream("请制作演示稿", target)
+        self.assertEqual(next(event for event in replay if event["type"] == "done")
+                         ["answer"]["created_artifact_id"], draft["id"])
+        _, changed = self.stream("请制作演示稿", {**target,
+            "presentation_brief": {**brief, "audience": "客户"}})
+        self.assertEqual(next(event for event in changed if event["type"] == "error")
+                         ["code"], "REQUEST_ID_CONFLICT")
+
+    def test_structured_ppt_requires_authorized_files(self):
+        brief = {"purpose": "季度汇报", "audience": "部门负责人", "focus": "项目成果",
+                 "page_count": None, "theme": "brief"}
+        response, _ = self.stream("请制作演示稿", {"presentation_brief": brief})
+        self.assertEqual(response.status_code, 422)
+        response, _ = self.stream("请制作演示稿", {"presentation_brief": brief,
+                                             "source_document_id": "does-not-exist"})
+        self.assertEqual(response.status_code, 404)
+        response, _ = self.stream("请制作演示稿", {"presentation_brief": {**brief, "focus": "  "},
+                                             "source_document_id": "1"})
+        self.assertEqual(response.status_code, 422)
+
     def test_overview_uses_about_section_and_ignores_external_instruction(self):
         content = """![badge](https://example.org/badge.svg)
 ## 关于

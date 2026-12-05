@@ -8,7 +8,7 @@ import {
   ShieldCheck, SlidersHorizontal, Sparkles, Trash2, Upload, Users, X, LogOut
 } from 'lucide-vue-next'
 import { answerQuestion, initialDocuments, initialTasks, type LibraryDocument, type View, type WorkTask } from './data'
-import { AnswerStreamError, clearToken, collaborateArtifact, composeAndRunFromQuestion, confirmArtifact, confirmArtifactEdit, createArtifact, deleteConversation, downloadArtifact, downloadDocumentOriginal, generateSlideVisuals, getArtifact, getCapabilities, getCollaborationRun, getConversation, getCurrentUser, getDocument, getDocumentPreview, getSlideVisualImage, getWorkflowConversation, listArtifacts, listAuditEvents, listConversations, listDocuments, listPendingDocuments, listPendingVersions, login, logout, previewArtifact, publishDocument, publishDocumentVersion, reflectArtifact, reviewArtifact, saveArtifactNotes, savedToken, sessionExpiredEvent, streamConversationAnswer, uploadDocument, uploadDocumentVersion, type Artifact, type AuditEvent, type Citation, type Clarification, type CollaborationRun, type ComparisonReview, type ConversationSummary, type CurrentUser, type DocumentPreview, type EditProposal, type PendingDocument, type PendingVersion } from './auth'
+import { AnswerStreamError, clearToken, collaborateArtifact, composeAndRunFromQuestion, confirmArtifact, confirmArtifactEdit, createArtifact, deleteConversation, downloadArtifact, downloadDocumentOriginal, generateSlideVisuals, getArtifact, getCapabilities, getCollaborationRun, getConversation, getCurrentUser, getDocument, getDocumentPreview, getModelUseStatus, getSlideVisualImage, getWorkflowConversation, listArtifacts, listAuditEvents, listConversations, listDocuments, listPendingDocuments, listPendingVersions, login, logout, previewArtifact, publishDocument, publishDocumentVersion, reflectArtifact, reviewArtifact, saveArtifactNotes, savedToken, sessionExpiredEvent, setModelUseApproval, streamConversationAnswer, uploadDocument, uploadDocumentVersion, type Artifact, type AuditEvent, type Citation, type Clarification, type CollaborationRun, type ComparisonReview, type ConversationSummary, type CurrentUser, type DocumentPreview, type EditProposal, type ModelUseStatus, type PendingDocument, type PendingVersion, type PresentationBrief } from './auth'
 import AgentCollaborationTimeline from './AgentCollaborationTimeline.vue'
 import DepartmentMeeting from './DepartmentMeeting.vue'
 import ListPager from './ListPager.vue'
@@ -88,8 +88,8 @@ async function reconcileConversationsOnFocus() {
     }
   } catch { /* The existing list stays available while offline. */ }
 }
-function onConversationFocus() { void reconcileConversationsOnFocus() }
-function onConversationVisibility() { if (!document.hidden) void reconcileConversationsOnFocus() }
+function onConversationFocus() { void reconcileConversationsOnFocus(); void refreshSelectedModelUseStatuses(); void refreshSelectedDocModelUseStatus() }
+function onConversationVisibility() { if (!document.hidden) onConversationFocus() }
 function onSessionExpired() {
   if (sessionState.value !== 'ready' && sessionState.value !== 'loading') return
   resetSession()
@@ -460,6 +460,22 @@ const answerMode = ref<'extract' | 'gpt'>('extract')
 const toast = ref('')
 let toastTimer: ReturnType<typeof setTimeout> | undefined
 const selectedDoc = ref<LibraryDocument | null>(null)
+const modelUseStatus = ref<ModelUseStatus | null>(null)
+const modelUseStatusError = ref(false)
+const modelUseBusy = ref(false)
+const modelUseAcknowledged = ref(false)
+const selectedModelUseStatuses = ref<Record<string, ModelUseStatus | null>>({})
+let selectedModelUseSequence = 0
+const selectedSensitiveDocs = computed(() => selectedSourceIds.value
+  .map(id => docs.value.find(doc => String(doc.id) === id))
+  .filter((doc): doc is LibraryDocument => !!doc && doc.visibility === '机密'))
+const selectedApprovalDocument = computed(() => selectedSensitiveDocs.value.find(doc => {
+  const status = selectedModelUseStatuses.value[`${doc.id}:${doc.version}`]
+  return status?.approval_required && !status.approved
+}) ?? selectedSensitiveDocs.value.find(doc => !selectedModelUseStatuses.value[`${doc.id}:${doc.version}`]) ?? null)
+const selectedApprovalStatus = computed(() => selectedApprovalDocument.value
+  ? selectedModelUseStatuses.value[`${selectedApprovalDocument.value.id}:${selectedApprovalDocument.value.version}`]
+  : undefined)
 const originalBusy = ref(false)
 const versionFile = ref<File | null>(null)
 const versionBusy = ref(false)
@@ -545,6 +561,7 @@ async function refreshAuditEvents() {
 const auditActionLabels: Record<string, string> = {
   'auth.login': '登录', 'auth.logout': '退出登录',
   'document.upload': '上传资料', 'document.publish': '发布资料',
+  'document.model_use.approve': '批准模型使用', 'document.model_use.revoke': '撤销模型使用',
   'document.original.download': '下载资料原件',
   'document.deny': '拒绝访问', 'document.allow': '恢复访问',
   'artifact.create': '创建文件任务', 'artifact.confirm': '确认文件任务',
@@ -681,6 +698,66 @@ watch(selectedDoc, async (document) => {
   }
 })
 
+async function refreshSelectedModelUseStatuses() {
+  const sequence = ++selectedModelUseSequence
+  selectedModelUseStatuses.value = {}
+  if (sessionState.value !== 'ready' || !selectedSensitiveDocs.value.length) return
+  const tokenAtStart = savedToken()
+  const documents = [...selectedSensitiveDocs.value]
+  const statuses = await Promise.all(documents.map(doc => getModelUseStatus(doc.id).catch(() => null)))
+  if (sequence !== selectedModelUseSequence || tokenAtStart !== savedToken() || sessionState.value !== 'ready') return
+  selectedModelUseStatuses.value = Object.fromEntries(documents.map((doc, index) => [
+    `${doc.id}:${doc.version}`,
+    statuses[index]?.version === doc.version ? statuses[index] : null
+  ]))
+}
+watch(() => `${sessionState.value}:${selectedSensitiveDocs.value.map(doc => `${doc.id}:${doc.version}`).join('|')}`,
+  () => { void refreshSelectedModelUseStatuses() })
+
+async function refreshSelectedDocModelUseStatus() {
+  const document = selectedDoc.value
+  if (!document || document.visibility !== '机密' || sessionState.value !== 'ready') return
+  modelUseStatus.value = null
+  modelUseStatusError.value = false
+  const tokenAtStart = savedToken()
+  try {
+    const status = await getModelUseStatus(document.id)
+    if (selectedDoc.value?.id === document.id && selectedDoc.value?.version === document.version &&
+        tokenAtStart === savedToken()) {
+      modelUseStatus.value = status.version === document.version ? status : null
+      modelUseStatusError.value = status.version !== document.version
+    }
+  } catch {
+    if (selectedDoc.value?.id === document.id && selectedDoc.value?.version === document.version &&
+        tokenAtStart === savedToken()) modelUseStatusError.value = true
+  }
+}
+
+watch(() => `${sessionState.value}:${selectedDoc.value?.id ?? ''}:${selectedDoc.value?.version ?? ''}`, () => {
+  modelUseStatus.value = null
+  modelUseStatusError.value = false
+  modelUseAcknowledged.value = false
+  void refreshSelectedDocModelUseStatus()
+})
+
+async function updateModelUseApproval(approve: boolean) {
+  const document = selectedDoc.value
+  if (!document || modelUseBusy.value || (approve && !modelUseAcknowledged.value)) return
+  modelUseBusy.value = true
+  try {
+    await setModelUseApproval(document.id, document.version, approve)
+    notify(approve ? '已批准当前版本用于 AI 处理' : '已撤销当前版本的 AI 处理许可')
+    if (selectedDoc.value?.id === document.id) {
+      modelUseAcknowledged.value = false
+      selectedModelUseSequence++
+      await refreshSelectedDocModelUseStatus()
+      selectedModelUseStatuses.value[`${document.id}:${document.version}`] = modelUseStatus.value
+    }
+  } catch (error) {
+    notify(error instanceof Error ? error.message : '审批操作失败')
+  } finally { modelUseBusy.value = false }
+}
+
 
 function notify(message: string) {
   toast.value = message
@@ -741,9 +818,19 @@ function closeScopeMenu(event: PointerEvent) {
 }
 onMounted(() => document.addEventListener('pointerdown', closeScopeMenu))
 onUnmounted(() => document.removeEventListener('pointerdown', closeScopeMenu))
-type RetryRequest = { question: string; area: string | null; mode: 'extract' | 'gpt'; conversationId: string | null; workflowRunId: string | null; taskRequestId: string; target?: { artifact_id: string } | { source_document_id: string } | { selected_document_ids: string[] } }
+type RetryRequest = { question: string; area: string | null; mode: 'extract' | 'gpt'; conversationId: string | null; workflowRunId: string | null; taskRequestId: string; target?: { artifact_id: string } | { source_document_id: string } | { selected_document_ids: string[] }; presentationBrief?: PresentationBrief }
 type MessageTarget = { kind: 'document' | 'artifact'; id: string } | { kind: 'documents'; ids: string[] }
 type Message = { role: 'user' | 'assistant'; text?: string; target?: MessageTarget; paragraphs?: string[]; citations?: LibraryDocument[]; edit?: EditProposal | null; clarification?: Clarification | null; answerStatus?: string; documentRequested?: boolean; draftError?: string; createdArtifactId?: string | null; createdArtifactTitle?: string | null; mode?: 'extract' | 'gpt' | 'general' | 'file_access' | 'artifact_edit' | 'file_answer' | 'ppt_draft' | 'demo'; error?: boolean; streaming?: boolean; progressStage?: 'retrieving' | 'answering' | 'comparing' | 'planning' | 'generating' | 'streaming'; progressCompleted?: number; progressTotal?: number; retry?: RetryRequest }
+function displayedParagraphs(message: Message): string[] {
+  const paragraphs = message.paragraphs ?? []
+  if (message.mode !== 'ppt_draft' || !message.createdArtifactId ||
+      !paragraphs[0]?.startsWith('PPT 提纲已保存')) return paragraphs
+  const item = slideArtifact.value?.id === message.createdArtifactId ? slideArtifact.value
+    : artifacts.value.find(artifact => artifact.id === message.createdArtifactId)
+  return item?.collaboration_trace.length
+    ? [`PPT 初稿已生成，共 ${item.outline.length} 页。请逐页核对内容、来源和配图后导出。`]
+    : paragraphs
+}
 const answerProgressLabels = { retrieving: '正在检索所选文件', answering: '正在整理文件回答', comparing: '正在归纳文件异同', planning: '正在设计 PPT 结构', generating: '正在生成 PPT 初稿', streaming: '正在输出回答' }
 function answerProgressText(message: Message): string {
   if (!message.progressStage) return '正在思考'
@@ -780,6 +867,60 @@ function followLatestMessage() {
 watch(messages, followLatestMessage, { deep: true, flush: 'post' })
 onUnmounted(() => { if (messageScrollFrame) cancelAnimationFrame(messageScrollFrame) })
 const question = ref('')
+const pptDialogOpen = ref(false)
+const pptFilePickerOpen = ref(false)
+const pptFileSearch = ref('')
+const pptSubmitting = ref(false)
+const pptSubmitError = ref('')
+const pptPurpose = ref('项目汇报')
+const pptAudience = ref('部门同事')
+const pptFocus = ref('')
+const pptPageCount = ref('auto')
+const pptTheme = ref<'brief' | 'strategy'>('brief')
+const pptFilteredDocs = computed(() => {
+  const query = pptFileSearch.value.trim().normalize('NFKC').toLocaleLowerCase()
+  return docs.value.filter(item =>
+    `${item.title} ${item.type} ${item.area}`.normalize('NFKC').toLocaleLowerCase().includes(query))
+})
+function closePptDialog() {
+  if (pptSubmitting.value) return
+  pptDialogOpen.value = false
+  pptFilePickerOpen.value = false
+  pptFileSearch.value = ''
+  pptSubmitError.value = ''
+}
+function openPptDialog() {
+  if (questionBusy.value || conversationLoading.value) return
+  pptFocus.value = question.value.trim() || pptFocus.value
+  pptFilePickerOpen.value = false
+  pptSubmitError.value = ''
+  pptDialogOpen.value = true
+}
+async function submitPptDialog() {
+  if (!selectedSourceIds.value.length || pptSubmitting.value || questionBusy.value || conversationLoading.value) return
+  const purpose = pptPurpose.value.trim()
+  const audience = pptAudience.value.trim()
+  const focus = pptFocus.value.trim()
+  if (purpose.length < 2 || audience.length < 2 || focus.length < 2) return
+  const brief: PresentationBrief = { purpose, audience, focus,
+    page_count: pptPageCount.value === 'auto' ? null : Number(pptPageCount.value), theme: pptTheme.value }
+  pptSubmitError.value = ''
+  pptSubmitting.value = true
+  try {
+    await ask(`请根据所选文件制作 PPT。用途：${purpose}；受众：${audience}；重点：${focus}；页数：${brief.page_count ?? '自动'}；风格：${brief.theme === 'strategy' ? '战略汇报' : '简洁汇报'}。`, brief)
+    if (messages.value.at(-1)?.createdArtifactId) {
+      pptDialogOpen.value = false
+      pptFilePickerOpen.value = false
+      pptFocus.value = ''
+    } else {
+      pptSubmitError.value = '生成未完成，配置已保留。请检查会话中的错误信息后重试。'
+    }
+  } catch {
+    pptSubmitError.value = '生成未完成，配置已保留，请重试。'
+  } finally {
+    pptSubmitting.value = false
+  }
+}
 const questionInput = ref<HTMLTextAreaElement | null>(null)
 const enterpriseName = computed(() => currentUser.value?.org_id === 'demo-org' || sessionState.value === 'demo'
   ? '星图科技' : currentUser.value?.org_id || '企业空间')
@@ -792,6 +933,7 @@ watch(question, () => {
   })
 })
 function prepareQuickAction(action: 'summary' | 'compare' | 'ppt' | 'knowledge') {
+  if (action === 'ppt') { openPptDialog(); return }
   if (action === 'knowledge') {
     question.value = '请根据企业知识库回答：'
   } else {
@@ -1001,7 +1143,7 @@ async function confirmDeleteConversation() {
     if (sessionState.value === 'ready') notify(error instanceof Error ? error.message : '删除会话失败')
   } finally { conversationDeleteBusy.value = false }
 }
-async function ask(value = question.value) {
+async function ask(value = question.value, presentationBrief?: PresentationBrief) {
   const trimmed = value.trim()
   if (!trimmed || questionBusy.value || conversationLoading.value) return
   focusEntry.value = false
@@ -1022,7 +1164,7 @@ async function ask(value = question.value) {
       editingSourceId.value ? { source_document_id: editingSourceId.value } : undefined
   const retry: RetryRequest = { question: trimmed, area: null,
     mode: answerMode.value, conversationId: activeConversationId.value, workflowRunId: null,
-    taskRequestId: crypto.randomUUID(), target }
+    taskRequestId: crypto.randomUUID(), target, presentationBrief }
   const replyIndex = messages.value.length
   messages.value.push({ role: 'assistant', mode: retry.mode, paragraphs: [''], citations: [], streaming: true, retry })
   await sendAnswer(replyIndex, retry)
@@ -1080,11 +1222,14 @@ async function sendAnswer(replyIndex: number, retry: RetryRequest) {
           if (event.intent === 'edit' || event.intent === 'ppt_draft') void refreshWorkspace()
           publishConversationSync('upsert', event.conversation_id)
         }
-      }, controller.signal, retry.workflowRunId, retry.target, retry.taskRequestId)
+      }, controller.signal, retry.workflowRunId, retry.target, retry.taskRequestId, retry.presentationBrief)
     if (answerAbort !== controller || sessionState.value !== 'ready' || tokenAtStart !== savedToken()) return
     void refreshConversations()
   } catch (error) {
     if (answerAbort !== controller || sessionState.value !== 'ready' || tokenAtStart !== savedToken()) return
+    if (error instanceof AnswerStreamError &&
+        ['MODEL_USE_APPROVAL_REQUIRED', 'SOURCE_UNAVAILABLE', 'SOURCE_NOT_ALLOWED'].includes(error.code))
+      void refreshSelectedModelUseStatuses()
     const needsConfiguration = error instanceof AnswerStreamError &&
       (error.code === 'MODEL_AUTH_FAILED' || error.code === 'GENERAL_CHAT_NOT_CONFIGURED')
     const mode = error instanceof AnswerStreamError && error.code === 'GENERAL_CHAT_NOT_CONFIGURED'
@@ -1105,6 +1250,8 @@ async function sendAnswer(replyIndex: number, retry: RetryRequest) {
 }
 function newChat() { if (questionBusy.value) return; closeClarification(); conversationSyncSequence++; pendingConversationSync = null; clearPendingAnswer(); conversationLoadSequence++; conversationLoading.value = false; activeConversationId.value = null; messages.value = []; question.value = ''; editingArtifactId.value = null; editingSourceId.value = null; selectedSourceIds.value = []; focusEntry.value = true; const key = conversationStorageKey(); if (key) sessionStorage.setItem(key, 'new') }
 function askAbout(doc: LibraryDocument) {
+  if (collaborationAvailable.value && doc.visibility === '机密' &&
+      (!modelUseStatus.value || (modelUseStatus.value.approval_required && !modelUseStatus.value.approved))) return
   selectedDoc.value = null
   navigate('assistant')
   editingArtifactId.value = null
@@ -1582,7 +1729,7 @@ watch(visibleTasks, items => {
                   <div v-else class="assistant-answer"><span class="answer-avatar">知</span><div>
                     <strong>{{ message.mode === 'ppt_draft' ? 'PPT 初稿' : message.mode === 'artifact_edit' ? '文件修改' : message.mode === 'file_access' ? '文件权限' : message.mode === 'file_answer' ? '所选文件问答' : message.mode === 'general' ? '普通对话' : message.answerStatus === 'needs_clarification' ? '补充条件' : message.answerStatus === 'answered' ? '制度条件问答' : message.mode === 'gpt' ? 'GPT 引句' : message.mode === 'demo' ? '演示资料回答' : '授权资料原文摘录' }}</strong>
                     <div v-if="(message.mode === 'general' || message.mode === 'file_access') && !message.error" class="answer-markdown" v-html="renderGeneralAnswer(message.paragraphs)"></div>
-                    <template v-else><p v-for="(paragraph, p) in message.paragraphs" :key="p">{{ paragraph }}</p></template>
+                    <template v-else><p v-for="(paragraph, p) in displayedParagraphs(message)" :key="p">{{ paragraph }}</p></template>
                     <div v-if="message.edit" class="edit-proposal"><div class="edit-proposal-title"><FileText :size="16" /><strong>{{ message.edit.artifact_title }}</strong><span>{{ message.edit.kind.toUpperCase() }} · {{ message.edit.heading }}</span></div><div class="edit-diff"><div><small>修改前</small><p>{{ message.edit.before_text }}</p></div><div><small>修改后</small><p>{{ message.edit.revised_text }}</p></div></div><p class="edit-evidence">依据原文：{{ message.edit.source_quote }}</p><div class="edit-proposal-actions"><span v-if="message.edit.status === 'applied'">已保存到草稿</span><span v-else-if="message.edit.status === 'stale'">来源已变化，需重新创建草稿</span><span v-else-if="message.edit.status === 'outdated'">草稿已变化，请重新提出修改</span><button v-else class="button button-primary" type="button" :disabled="questionBusy" @click="applyChatEdit(index, message.edit)"><Check :size="14" />确认修改</button><button type="button" class="button button-quiet" @click="artifacts.find(item => item.id === message.edit?.artifact_id) && resumeArtifact(artifacts.find(item => item.id === message.edit?.artifact_id)!)">查看草稿</button></div></div>
                     <div v-if="message.createdArtifactId" class="chat-slide-card"><div class="chat-slide-card-icon"><Presentation :size="21" /></div><div class="chat-slide-card-copy"><strong>{{ message.createdArtifactTitle || '演示文稿初稿' }}</strong><span>PPTX · 依据所选资料生成 · 待核对</span></div><button class="button button-quiet" type="button" @click="openGeneratedSlides(message.createdArtifactId)">查看与导出 <ArrowRight :size="15" /></button></div>
                     <button v-for="(citation, c) in message.citations" :key="c" class="inline-citation" @click="selectedDoc = citation">[{{ c + 1 }}] {{ citation.title }}</button>
@@ -1600,15 +1747,23 @@ watch(visibleTasks, items => {
                   <span v-if="editingArtifact" class="composer-attachment" :title="editingArtifact.title"><FileText :size="14" /><span>{{ editingArtifact.title }}</span><button type="button" :aria-label="`移除${editingArtifact.title}`" @click="clearEditTarget"><X :size="13" /></button></span>
                   <span v-for="id in selectedSourceIds" :key="id" class="composer-attachment" :title="docs.find(item => String(item.id) === id)?.title || '已选文件'"><FileText :size="14" /><span>{{ docs.find(item => String(item.id) === id)?.title || '已选文件' }}</span><button type="button" :aria-label="`移除${docs.find(item => String(item.id) === id)?.title || '已选文件'}`" @click="selectEditSource(id)"><X :size="13" /></button></span>
                 </div>
+                <div v-if="selectedApprovalDocument && collaborationAvailable" class="composer-approval-notice" role="status">
+                  <LockKeyhole :size="14" aria-hidden="true" />
+                  <span v-if="selectedApprovalStatus === undefined">正在核对所选机密资料的 AI 处理许可…</span>
+                  <span v-else-if="selectedApprovalStatus === null">暂时无法核对《{{ selectedApprovalDocument.title }}》的 AI 处理许可。</span>
+                  <span v-else>《{{ selectedApprovalDocument.title }}》尚未获准用于 AI 处理；涉及该文件的问答、编辑和 PPT 生成会被拦截。</span>
+                  <button type="button" @click="selectedDoc = selectedApprovalDocument">查看资料</button>
+                </div>
                 <div class="composer-actions">
                   <details v-if="sessionState === 'ready'" ref="editMenu" class="scope-menu edit-menu" @toggle="onEditMenuToggle" @keydown.esc.stop.prevent="editMenu && (editMenu.open = false)">
-                    <summary aria-label="添加文件" title="添加文件"><Plus :size="16" /><span>添加文件</span><ChevronDown :size="14" /></summary>
+                    <summary class="composer-tool-button" aria-label="添加文件" title="添加文件"><Plus :size="16" /><span>添加文件</span><ChevronDown :size="14" /></summary>
                     <div class="scope-menu-panel edit-menu-panel">
                       <div class="edit-menu-actions">
                         <button type="button" @click="openFilePicker"><BookOpenText :size="16" />从知识库选择<ChevronRight :size="15" /></button>
                         <button v-if="currentUser?.role === 'department_manager' || currentUser?.role === 'knowledge_admin'" type="button" @click="openUploadFromComposer"><Upload :size="16" />上传本地文件<ArrowUpRight :size="15" /></button>
                       </div>
                       <div v-if="filePickerOpen" class="edit-menu-browser">
+                      <div class="edit-menu-selection-bar"><span>已选 {{ selectedSourceIds.length }} 份文件</span><button type="button" @click="editMenu && (editMenu.open = false)">完成选择</button></div>
                       <div class="edit-menu-search"><Search :size="16" /><input ref="fileSearchInput" v-model="fileSearch" type="search" placeholder="搜索文件名、类型或部门" aria-label="搜索文件" @keydown.enter.prevent /></div>
                       <div class="edit-menu-results">
                         <button v-if="editingArtifactId || selectedSourceIds.length" class="edit-menu-clear" type="button" @click="clearEditTarget">取消选择</button>
@@ -1619,7 +1774,7 @@ watch(visibleTasks, items => {
                         </div>
                         <div v-if="filteredSourceDocs.length" class="scope-menu-heading">可见资料 <small>{{ filteredSourceDocs.length }} 份</small></div>
                         <div v-for="item in filteredSourceDocs" :key="item.id" class="edit-menu-row" :class="{ selected: selectedSourceIds.includes(String(item.id)) }">
-                          <button class="edit-menu-select" type="button" :aria-pressed="selectedSourceIds.includes(String(item.id))" @click="selectEditSource(String(item.id))"><span>{{ selectedSourceIds.includes(String(item.id)) ? '✓ ' : '' }}{{ item.title }}</span><small>{{ item.type }} · {{ item.area }}</small></button>
+                          <button class="edit-menu-select" type="button" :aria-pressed="selectedSourceIds.includes(String(item.id))" @click="selectEditSource(String(item.id))"><span>{{ selectedSourceIds.includes(String(item.id)) ? '✓ ' : '' }}{{ item.title }}</span><small>{{ item.type }} · {{ item.area }}{{ item.visibility === '机密' ? ' · 机密' : '' }}</small></button>
                           <button class="edit-menu-preview" type="button" :aria-label="`预览 ${item.title}`" :title="`预览 ${item.title}`" @click="openEditPreview('source', String(item.id), item.title)"><Eye :size="16" /></button>
                         </div>
                         <p v-if="!filteredEditableArtifacts.length && !filteredSourceDocs.length" class="edit-menu-empty">没有匹配的文件</p>
@@ -1627,6 +1782,7 @@ watch(visibleTasks, items => {
                       </div>
                     </div>
                   </details>
+                  <button v-if="sessionState === 'ready' && collaborationAvailable" class="composer-tool-button" type="button" :disabled="questionBusy || conversationLoading" @click="openPptDialog"><Presentation :size="16" /><span>生成 PPT</span></button>
                   <select v-if="sessionState === 'ready' && gptAvailable && !editingArtifact && !selectedSourceIds.length" v-model="answerMode" class="composer-mode" :disabled="questionBusy" aria-label="回答方式" title="回答方式"><option value="extract">原文摘录</option><option value="gpt">GPT 引句</option></select>
                   <button class="send-button" type="submit" :disabled="questionBusy || conversationLoading || !question.trim()" :aria-label="questionBusy ? '正在发送' : '发送问题'" :title="questionBusy ? '正在发送' : '发送问题'"><LoaderCircle v-if="questionBusy" class="answer-wait-icon" :size="18" /><ArrowUp v-else :size="18" /></button>
                 </div>
@@ -1730,6 +1886,67 @@ watch(visibleTasks, items => {
       </main>
     </div>
 
+    <div v-if="pptDialogOpen && sessionState === 'ready'" class="modal-overlay ppt-brief-overlay" @click.self="closePptDialog">
+      <div class="modal ppt-brief-modal" role="dialog" aria-modal="true" aria-labelledby="ppt-brief-title" aria-describedby="ppt-brief-description" @keydown.esc.stop.prevent="closePptDialog">
+        <div class="modal-top ppt-brief-header">
+          <span class="ppt-brief-icon"><Presentation :size="21" /></span>
+          <div class="ppt-brief-heading"><h2 id="ppt-brief-title">生成 PPT 初稿</h2><p id="ppt-brief-description">将企业知识转化为结构化演示文稿</p></div>
+          <button class="icon-btn" type="button" aria-label="关闭" :disabled="pptSubmitting" @click="closePptDialog"><X :size="19" /></button>
+        </div>
+        <form class="ppt-brief-form" @submit.prevent="submitPptDialog">
+          <div class="ppt-brief-body">
+            <section class="ppt-brief-section" aria-labelledby="ppt-sources-label">
+              <div class="ppt-section-heading"><h3 id="ppt-sources-label">参考资料</h3><span>已选择 {{ selectedSourceIds.length }} / 10 份文件</span></div>
+              <div class="ppt-source-box" :class="{ empty: !selectedSourceIds.length }">
+                <div v-if="selectedSourceIds.length" class="ppt-selected-files">
+                  <div v-for="id in selectedSourceIds" :key="id" class="ppt-selected-file">
+                    <FileText :size="17" /><span :title="docs.find(item => String(item.id) === id)?.title">{{ docs.find(item => String(item.id) === id)?.title || '已选文件' }}<small>{{ docs.find(item => String(item.id) === id)?.type || '文件' }}</small></span>
+                    <button type="button" :disabled="pptSubmitting" :aria-label="`移除${docs.find(item => String(item.id) === id)?.title || '文件'}`" @click="selectEditSource(id)"><X :size="15" /></button>
+                  </div>
+                </div>
+                <div v-else class="ppt-source-empty"><FilePlus2 :size="20" /><span><strong>选择知识库文件</strong><small>添加用于生成 PPT 的参考资料</small></span></div>
+                <button class="ppt-source-add" type="button" :disabled="pptSubmitting || selectedSourceIds.length >= 10" :aria-expanded="pptFilePickerOpen" aria-controls="ppt-source-picker" @click="pptFilePickerOpen = !pptFilePickerOpen"><Plus :size="15" />{{ selectedSourceIds.length ? '继续添加' : '添加' }}</button>
+              </div>
+              <div v-if="pptFilePickerOpen" id="ppt-source-picker" class="ppt-source-picker">
+                <label class="ppt-source-search"><Search :size="16" /><input v-model="pptFileSearch" type="search" placeholder="搜索有权限的知识库文件" aria-label="搜索知识库文件" /></label>
+                <div class="ppt-source-results">
+                  <button v-for="doc in pptFilteredDocs" :key="doc.id" type="button" :aria-pressed="selectedSourceIds.includes(String(doc.id))" :disabled="pptSubmitting || (selectedSourceIds.length >= 10 && !selectedSourceIds.includes(String(doc.id)))" @click="selectEditSource(String(doc.id))"><FileText :size="16" /><span :title="doc.title">{{ doc.title }}<small>{{ doc.type }} · {{ doc.area }}</small></span><Check v-if="selectedSourceIds.includes(String(doc.id))" :size="16" /></button>
+                  <p v-if="!pptFilteredDocs.length">没有匹配的可选文件</p>
+                </div>
+              </div>
+              <p v-if="!selectedSourceIds.length" class="ppt-source-note">请先选择至少一份有权限的文件。</p>
+            </section>
+            <div class="ppt-brief-grid">
+              <label class="field-label">汇报用途<input v-model="pptPurpose" maxlength="160" required minlength="2" placeholder="例如：季度项目汇报" /></label>
+              <label class="field-label">目标受众<input v-model="pptAudience" maxlength="100" required minlength="2" placeholder="例如：部门负责人" /></label>
+            </div>
+            <label class="field-label ppt-focus-label">内容重点<textarea v-model="pptFocus" maxlength="500" required minlength="2" rows="3" placeholder="例如：突出阶段性成果、核心数据、风险与下一步计划"></textarea></label>
+            <section class="ppt-brief-section" aria-labelledby="ppt-pages-label">
+              <div class="ppt-section-heading"><h3 id="ppt-pages-label">预计页数</h3><small>最多 10 页，实际页数会随资料量调整</small></div>
+              <div class="ppt-page-options" role="group" aria-labelledby="ppt-pages-label"><button v-for="option in [{ value: 'auto', label: '自动' }, { value: '4', label: '4 页' }, { value: '6', label: '6 页' }, { value: '8', label: '8 页' }, { value: '10', label: '10 页' }]" :key="option.value" type="button" :class="{ selected: pptPageCount === option.value }" :aria-pressed="pptPageCount === option.value" :disabled="pptSubmitting" @click="pptPageCount = option.value">{{ option.label }}</button></div>
+            </section>
+            <section class="ppt-brief-section" aria-labelledby="ppt-theme-label">
+              <div class="ppt-section-heading"><h3 id="ppt-theme-label">演示风格</h3><small>封面版式示意，配图随资料变化</small></div>
+              <div class="ppt-theme-options" role="group" aria-labelledby="ppt-theme-label">
+                <button class="ppt-theme-card" type="button" :class="{ selected: pptTheme === 'brief' }" :aria-pressed="pptTheme === 'brief'" :disabled="pptSubmitting" @click="pptTheme = 'brief'">
+                  <span class="ppt-theme-preview brief" aria-hidden="true"><span class="ppt-mini-brand">{{ enterpriseName }}</span><span class="ppt-mini-number">01</span><span class="ppt-mini-copy"><i></i><b>{{ pptPurpose.trim() || '项目汇报' }}</b><em>结构化演示文稿</em></span><span class="ppt-mini-photo"></span><span class="ppt-mini-footer">01 / {{ pptPageCount === 'auto' ? '—' : String(pptPageCount).padStart(2, '0') }}</span></span>
+                  <span class="ppt-theme-copy"><strong>简洁汇报</strong><small>清晰直观，适合日常汇报</small></span><Check :size="17" class="ppt-theme-check" />
+                </button>
+                <button class="ppt-theme-card" type="button" :class="{ selected: pptTheme === 'strategy' }" :aria-pressed="pptTheme === 'strategy'" :disabled="pptSubmitting" @click="pptTheme = 'strategy'">
+                  <span class="ppt-theme-preview strategy" aria-hidden="true"><span class="ppt-mini-brand">{{ enterpriseName }}</span><span class="ppt-mini-number">01</span><span class="ppt-mini-copy"><i></i><b>{{ pptPurpose.trim() || '项目汇报' }}</b><em>结构化演示文稿</em></span><span class="ppt-mini-photo"></span><span class="ppt-mini-footer">01 / {{ pptPageCount === 'auto' ? '—' : String(pptPageCount).padStart(2, '0') }}</span></span>
+                  <span class="ppt-theme-copy"><strong>战略汇报</strong><small>突出结论、分析与决策</small></span><Check :size="17" class="ppt-theme-check" />
+                </button>
+              </div>
+            </section>
+          </div>
+          <div class="ppt-brief-footer">
+            <span class="ppt-save-note"><FileCheck2 :size="15" />草稿将自动保存至当前会话</span>
+            <p v-if="pptSubmitError" class="ppt-submit-error" role="alert">{{ pptSubmitError }}</p>
+            <div class="ppt-footer-actions"><button class="button button-quiet" type="button" :disabled="pptSubmitting" @click="closePptDialog">取消</button><button class="button button-primary" type="submit" :disabled="pptSubmitting || !selectedSourceIds.length || questionBusy || conversationLoading || pptPurpose.trim().length < 2 || pptAudience.trim().length < 2 || pptFocus.trim().length < 2"><LoaderCircle v-if="pptSubmitting" :size="16" class="answer-wait-icon" /><Sparkles v-else :size="16" />{{ pptSubmitting ? '正在生成…' : '生成 PPT 初稿' }}</button></div>
+          </div>
+        </form>
+      </div>
+    </div>
     <div v-if="activeClarification && sessionState === 'ready'" class="modal-overlay" @click.self="closeClarification">
       <div class="modal clarification-modal" role="dialog" aria-modal="true" aria-labelledby="clarification-title">
         <div class="modal-top"><h2 id="clarification-title">补充一个条件</h2><button class="icon-btn" type="button" aria-label="关闭" @click="closeClarification"><X :size="18" /></button></div>
@@ -1777,8 +1994,25 @@ watch(visibleTasks, items => {
           <div class="detail-grid"><div><span>可见范围</span><strong>{{ selectedDoc.visibility }}</strong></div><div><span>版本</span><strong>{{ selectedDoc.version }}</strong></div><div><span>负责人</span><strong>{{ selectedDoc.owner }}</strong></div><div><span>定位</span><strong>{{ selectedDoc.page }}</strong></div></div>
           <h3>资料片段</h3><blockquote>{{ selectedDoc.excerpt }}</blockquote>
           <p v-if="!selectedDoc.has_original" class="original-unavailable">{{ sessionState === 'demo' ? '界面演示资料不提供原件下载。' : '这份资料暂无可下载原件，可继续查看片段或针对资料提问。' }}</p>
+          <div v-if="selectedDoc.visibility === '机密' && sessionState === 'ready'" class="model-use-approval">
+            <strong>AI 处理许可</strong>
+            <p v-if="modelUseStatusError">暂时无法核对当前版本的许可状态，请重试。</p>
+            <button v-if="modelUseStatusError" class="button button-quiet" type="button" @click="refreshSelectedDocModelUseStatus">重新核对</button>
+            <p v-else-if="!modelUseStatus">正在核对当前版本的许可状态…</p>
+            <template v-else-if="modelUseStatus.approval_required">
+              <p>{{ modelUseStatus.approved ? '当前版本已获准用于模型处理。资料换版后需重新批准。' : '当前版本尚未获准发送给模型服务；资料仍可按权限查看。' }}</p>
+              <template v-if="currentUser?.role === 'department_manager' || currentUser?.role === 'knowledge_admin'">
+                <template v-if="!modelUseStatus.approved">
+                  <label><input v-model="modelUseAcknowledged" type="checkbox" />我已核对当前版本，同意将其内容发送给已配置的模型服务处理</label>
+                  <button class="button button-quiet" type="button" :disabled="!modelUseAcknowledged || modelUseBusy" @click="updateModelUseApproval(true)">{{ modelUseBusy ? '处理中' : '批准当前版本' }}</button>
+                </template>
+                <button v-else class="button button-quiet" type="button" :disabled="modelUseBusy" @click="updateModelUseApproval(false)">{{ modelUseBusy ? '处理中' : '撤销许可' }}</button>
+              </template>
+            </template>
+            <p v-else>当前部署未要求此资料单独审批模型使用。</p>
+          </div>
           <div v-if="currentUser && selectedDoc.owner === currentUser.user_id && (currentUser.role === 'department_manager' || currentUser.role === 'knowledge_admin')" class="version-upload"><label class="field-label">提交新版本<input type="file" accept=".pdf,.docx,.pptx,.txt,.md" @change="versionFile = ($event.target as HTMLInputElement).files?.[0] ?? null" /></label><button class="button button-quiet" type="button" :disabled="!versionFile || versionBusy" @click="submitVersion">{{ versionBusy ? '正在提交' : '提交审核' }}</button></div>
-          <div class="modal-actions"><button class="button button-quiet" @click="selectedDoc = null">关闭</button><button class="button button-quiet" :disabled="!selectedDoc.has_original || originalBusy" :title="selectedDoc.has_original ? '下载当前版本原件' : '这份资料没有上传原件'" @click="downloadOriginal"><ArrowDownToLine :size="16" />{{ originalBusy ? '下载中' : '下载原件' }}</button><button class="button button-primary" @click="askAbout(selectedDoc)"><MessageSquareText :size="16" />针对资料提问</button></div>
+          <div class="modal-actions"><button class="button button-quiet" @click="selectedDoc = null">关闭</button><button class="button button-quiet" :disabled="!selectedDoc.has_original || originalBusy" :title="selectedDoc.has_original ? '下载当前版本原件' : '这份资料没有上传原件'" @click="downloadOriginal"><ArrowDownToLine :size="16" />{{ originalBusy ? '下载中' : '下载原件' }}</button><button class="button button-primary" :disabled="collaborationAvailable && selectedDoc.visibility === '机密' && (!modelUseStatus || (modelUseStatus.approval_required && !modelUseStatus.approved))" :title="collaborationAvailable && selectedDoc.visibility === '机密' && modelUseStatus?.approval_required && !modelUseStatus.approved ? '当前版本尚未获准用于 AI 处理' : '针对资料提问'" @click="askAbout(selectedDoc)"><MessageSquareText :size="16" />针对资料提问</button></div>
         </div>
       </div>
     </div>

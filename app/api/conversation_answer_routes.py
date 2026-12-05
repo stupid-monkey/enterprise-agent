@@ -118,7 +118,7 @@ def register_conversation_answer_routes(
                                                     area=question.area) or answer
             answer = require_focus(answer, decision)
             if body.mode != "gpt":
-                answer = resolve_answer_conditions(body.question, answer)
+                answer = resolve_answer_conditions(body.question, answer, request, subject)
                 answer = style_knowledge_answer(answer, request, subject)
             answer = include_document_intent(answer, decision)
             mode = body.mode
@@ -197,6 +197,9 @@ def register_conversation_answer_routes(
 
     def _stream_conversation_answer(body: ConversationQuestion, request: Request,
                                     subject: Subject, *, force_general: bool = False):
+        if body.presentation_brief is not None and (body.artifact_id or body.workflow_run_id or
+                not (body.source_document_id or body.selected_document_ids)):
+            raise HTTPException(status_code=422, detail="PRESENTATION_REQUIRES_FILES")
         if (body.workflow_run_id is None and body.artifact_id is None
                 and not body.selected_document_ids and parse_file_access_query(body.question)):
             return answer_document_permission(body, request, subject, stream=True)
@@ -268,7 +271,7 @@ def register_conversation_answer_routes(
                 if answer is not None:
                     answer = require_focus(answer, decision)
                     if body.mode != "gpt":
-                        answer = resolve_answer_conditions(body.question, answer)
+                        answer = resolve_answer_conditions(body.question, answer, request, subject)
                         answer = style_knowledge_answer(answer, request, subject)
                     answer = include_document_intent(answer, decision)
 

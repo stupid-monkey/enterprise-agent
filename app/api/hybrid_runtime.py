@@ -85,11 +85,16 @@ def supported_hybrid_quotes(documents: DocumentRepository, subject: Subject,
         hits = resolve_gated_candidates(documents, subject, candidates,
                                         max_vector_distance=max_vector_distance,
                                         area=area, limit=3)
+        hits = [hit for hit in hits if documents.model_use_allowed(
+            subject, hit.document.document_id, hit.document.version)]
         if not hits:
             return []
         evidence = [Evidence(document_id=hit.document.document_id,
                              version_id=hit.document.version, location=hit.location,
                              text=hit.text) for hit in hits]
+        if not all(documents.model_use_allowed(subject, item.document_id, item.version_id)
+                   for item in evidence):
+            return []
         selected = validate_selection(selector.select(question, evidence), evidence)
         if before_return is not None:
             before_return()
@@ -105,7 +110,8 @@ def supported_hybrid_quotes(documents: DocumentRepository, subject: Subject,
             current = documents.resolve_search_candidate(
                 subject, segment_id=row[0], document_id=item.document_id,
                 version=item.version_id, text=item.text, area=area)
-            if current is not None and quote in current.text:
+            if (current is not None and quote in current.text
+                    and documents.model_use_allowed(subject, item.document_id, item.version_id)):
                 result.append((current, quote))
         return result
     except Exception as exc:
